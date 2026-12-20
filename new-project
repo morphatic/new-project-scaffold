@@ -177,6 +177,11 @@ done
 cp "$TEMPLATES_DIR/lefthook.yml" "$TARGET_DIR/lefthook.yml"
 cp "$TEMPLATES_DIR/gitmessage"   "$TARGET_DIR/.gitmessage"
 
+# External review configs (level 2, on request only): CodeRabbit and Greptile.
+cp "$TEMPLATES_DIR/config/.coderabbit.yaml" "$TARGET_DIR/.coderabbit.yaml"
+mkdir -p "$TARGET_DIR/.greptile"
+cp "$TEMPLATES_DIR/config/greptile.json"    "$TARGET_DIR/.greptile/config.json"
+
 # .github/ (workflows, PR template, setup script, lefthook scripts).
 cp -r "$TEMPLATES_DIR/github" "$TARGET_DIR/.github"
 chmod +x "$TARGET_DIR/.github/setup-github.sh" 2>/dev/null || true

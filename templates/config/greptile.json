@@ -1,0 +1,6 @@
+{
+  "autoReview": [],
+  "labels": ["review:external"],
+  "includeAuthors": ["morphatic"],
+  "excludeAuthors": ["dependabot[bot]", "github-actions[bot]"]
+}
