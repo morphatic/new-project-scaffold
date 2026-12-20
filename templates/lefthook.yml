@@ -39,6 +39,11 @@ pre-commit:
       run: test ! -f Cargo.toml || cargo fmt --all -- --check
     prettier:
       glob: "*.{ts,tsx,js,jsx,mjs,cjs,mts,cts,json,css,scss,yml,yaml}"
+      # Generated files prettier would reject; never hand-formatted.
+      exclude:
+        - "pnpm-lock.yaml"
+        - "**/pnpm-lock.yaml"
+        - "CHANGELOG.md"
       run: test ! -x node_modules/.bin/prettier || pnpm exec prettier --check {staged_files}
     ruff:
       glob: "*.py"
@@ -47,7 +52,9 @@ pre-commit:
     # Ticked Definition-of-Done boxes must name their evidence in the same
     # change (only the items this commit touches are checked).
     dod-evidence:
-      glob: "plinth/**/*.md"
+      # Every staged Markdown file: only Definition-of-Done sections are
+      # checked, wherever the specs live (plinth/, or docs/ in morphemeris).
+      glob: "*.md"
       run: python3 .github/hooks/dod-evidence.py {staged_files}
 
 commit-msg:

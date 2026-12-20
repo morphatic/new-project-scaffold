@@ -35,6 +35,7 @@ import subprocess
 import sys
 
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
+FENCE = re.compile(r"^\s*(```|~~~)")
 DOD = re.compile(r"(?i)definition of done|\bDoD\b")
 TICKED = re.compile(r"^(\s*)[-*+]\s+\[[xX]\]\s")
 ITEM = re.compile(r"^\s*[-*+]\s+(\[[ xX]\]\s)?")
@@ -68,18 +69,36 @@ def staged_added_lines(path: str) -> set[int] | None:
     return added
 
 
-def check(path: str, only_lines: set[int] | None = None) -> list[str]:
+def staged_text(path: str) -> str | None:
+    """The staged version of `path` (what will be committed), not the working tree."""
     try:
-        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
-    except OSError:
-        return []
+        return subprocess.run(
+            ["git", "show", f":{path}"],
+            capture_output=True, encoding="utf-8", errors="replace", check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def check(path: str, only_lines: set[int] | None = None, text: str | None = None) -> list[str]:
+    if text is None:
+        try:
+            text = open(path, encoding="utf-8", errors="replace").read()
+        except OSError:
+            return []
+    lines = text.splitlines()
     problems: list[str] = []
     in_dod = False
     dod_level = 0
     i = 0
+    in_fence = False
     while i < len(lines):
         line = lines[i]
-        h = HEADING.match(line)
+        if FENCE.match(line):
+            in_fence = not in_fence
+            i += 1
+            continue
+        h = None if in_fence else HEADING.match(line)
         if h:
             level = len(h.group(1))
             if DOD.search(h.group(2)):
@@ -101,7 +120,9 @@ def check(path: str, only_lines: set[int] | None = None) -> list[str]:
             if not nxt.strip() or HEADING.match(nxt):
                 break
             lead = len(nxt) - len(nxt.lstrip())
-            if lead <= indent or (ITEM.match(nxt) and lead <= indent + 1):
+            # A new bullet (sibling or child) is its own item and is checked
+            # on its own; a ticked child must name its own evidence.
+            if lead <= indent or ITEM.match(nxt):
                 break
             item.append(nxt)
             j += 1
@@ -117,7 +138,10 @@ def main(argv: list[str]) -> int:
     files = [f for f in argv if f.endswith(".md")]
     problems = [
         p for f in files
-        for p in check(f, None if check_all else staged_added_lines(f))
+        for p in (
+            check(f) if check_all
+            else check(f, staged_added_lines(f), staged_text(f))
+        )
     ]
     if not problems:
         return 0

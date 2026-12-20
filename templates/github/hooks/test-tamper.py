@@ -71,6 +71,7 @@ DOC_EXT = re.compile(r"\.(md|markdown|rst|txt|adoc)$", re.I)
 
 JS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
 PY = (".py",)
+RS = (".rs",)
 SKIPS: list[tuple[re.Pattern[str], str, tuple[str, ...]]] = [
     (re.compile(p), name, exts)
     for p, name, exts in [
@@ -79,20 +80,40 @@ SKIPS: list[tuple[re.Pattern[str], str, tuple[str, ...]]] = [
         (r"\bx(it|describe|test)\s*\(", "xit/xdescribe/xtest(...)", JS),
         (r"\bf(it|describe)\s*\(", "fit/fdescribe(...) (focus skips the rest)", JS),
         (r"\.todo\s*\(", ".todo(...)", JS),
-        (r"@pytest\.mark\.(skip|xfail)\b", "@pytest.mark.skip / xfail", PY),
+        (r"\bskip\s*:\s*true\b", "{ skip: true } test option", JS),
+        (r"\bpytest\.mark\.(skip|xfail)\b(?!if)", "pytest.mark.skip / xfail (decorator, pytestmark or param marks)", PY),
         (r"@unittest\.skip", "@unittest.skip", PY),
         (r"\bpytest\.skip\s*\(", "pytest.skip(...)", PY),
+        (r"\.skipTest\s*\(", "self.skipTest(...)", PY),
         (r"^\s*@skip(If|Unless)?\b", "@skip decorator", PY),
-        (r"#\[ignore\b", "#[ignore]", (".rs",)),
+        (r"#\[ignore\b", "#[ignore]", RS),
+        (r"#\[cfg_attr\([^\]]*\bignore\b", "#[cfg_attr(..., ignore)]", RS),
+        (r"#\[cfg\(\s*any\(\s*\)\s*\)\]", "#[cfg(any())] (compiles the item out)", RS),
         (r"\bt\.Skip(Now)?\s*\(", "t.Skip / t.SkipNow", (".go",)),
         (r"@(Ignore|Disabled)\b", "@Ignore / @Disabled", (".java", ".kt", ".kts", ".scala", ".groovy")),
         (r"^\s*@(skip|ignore|wip)\b", "@skip / @ignore / @wip tag", (".feature",)),
         (r"\bskip\s*[:(]", "skip / skip:", (".rb",)),
     ]
 ]
-# Conditional skips are allowed when the condition reads the environment.
-SKIPIF = re.compile(r"\.skipIf\s*\(|@pytest\.mark\.skipif\b")
-ENV_READ = re.compile(r"process\.env|import\.meta\.env|os\.environ|os\.getenv|getenv\(|std::env|env::var")
+# Conditional gates (skipIf/runIf) are the allowed environment-gated
+# category; the env read often happens through a variable (`runIf(apiKey !==
+# undefined)`), so only a gate on a literal — `runIf(false)`, `skipIf(true)`,
+# `skipif(True, ...)` — is treated as a disguised skip.
+LITERAL_GATE = re.compile(
+    r"\.(?:runIf)\s*\(\s*(?:false|0|null|undefined)\s*\)"
+    r"|\.(?:skipIf)\s*\(\s*(?:true|1)\s*\)"
+    r"|\bpytest\.mark\.skipif\s*\(\s*(?:True|1)\b"
+)
+
+# Runner configuration that decides which tests run at all.
+RUNNER_CONFIG = re.compile(
+    r"(^|/)(vitest|vite|jest|playwright)\.config\.[cm]?[jt]s$|(^|/)(pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini|Cargo\.toml)$"
+)
+RUNNER_SELECTION = re.compile(
+    r"\b(exclude|testPathIgnorePatterns|testIgnore|addopts|norecursedirs|testpaths)\b"
+    r"|--deselect|--ignore\b|(^|\s)-k\s|\bautotests\s*=\s*false|^\s*test\s*=\s*false"
+)
+PKG_TEST_SCRIPT = re.compile(r'^\s*"test(:[\w-]+)?"\s*:')
 
 TEST_DEF = re.compile(
     r"^\s*(?:"
@@ -108,78 +129,186 @@ TOLERANCE_WORD = re.compile(
     r"(?i)\b(tol|tolerance|eps|epsilon|delta|orb|precision|ulps?|max_?err\w*|atol|rtol|abs_?tol|rel_?tol|places)\b"
     r"|toBeCloseTo|assert_(?:relative|abs_diff|ulps)_eq|approx|assertAlmostEqual|isclose|allclose"
 )
-TOLERANCE_CONST = re.compile(r"\b[A-Z0-9_]*(TOL|TOLERANCE|EPS|EPSILON|ULPS?)[A-Z0-9_]*\b\s*(:\s*[\w<>:\[\]]+\s*)?=")
-NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?(?![\w.])", re.I)
+# A tolerance *constant*, compound names included (MAX_TOL, POSITION_TOLERANCE_DEG,
+# TOL_ARCSEC, LON_TOLERANCE): `\b` can't find TOL inside snake_case, so this is
+# checked separately — in test files and in source.
+TOLERANCE_CONST = re.compile(r"\b[A-Za-z0-9_]*(?i:tol|tolerance|eps|epsilon|ulps?)[A-Za-z0-9_]*\s*(:\s*[\w<>:\[\]]+\s*)?=(?!=)")
+TOLERANCE_CONST_UPPER = re.compile(r"\b[A-Z0-9_]*(TOL|TOLERANCE|EPS|EPSILON|ULPS?)[A-Z0-9_]*\b\s*(:\s*[\w<>:\[\]]+\s*)?=(?!=)")
+# Numeric literals, including Rust suffixes (1e-9_f64, 1.0e-9f64) and digit separators.
+NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:e[-+]?\d+)?(?:_?[fiu](?:32|64))?(?![\w.])", re.I)
+COMMENT_PREFIXES = ("//", "#", "*", "/*", "--", "<!--")
+TOLERANCE_NAME = re.compile(r"(?i)tol|tolerance|eps|epsilon|ulps?|precision|delta|max_?err|places|atol|rtol")
+ASSIGNED_NAME = re.compile(r"^\s*(?:(?:pub(?:\([^)]*\))?|const|let|static|var|mut|export|final|private|readonly)\s+)*([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^=]+?)?=(?!=)")
 
 
 def git(*args: str) -> str:
     return subprocess.run(
-        ["git", *args], capture_output=True, encoding="utf-8", errors="replace", check=True
+        ["git", "-c", "core.quotePath=false", *args],
+        capture_output=True, encoding="utf-8", errors="replace", check=True,
     ).stdout
 
 
+def ext_of(path: str) -> str:
+    base = path.rsplit("/", 1)[-1]
+    return "." + base.rsplit(".", 1)[-1] if "." in base else ""
+
+
+def is_test_file(path: str) -> bool:
+    if DOC_EXT.search(path):
+        return False
+    # Rust keeps unit tests inside src/ (#[cfg(test)] mod tests); #[test] and
+    # #[ignore] only ever appear in test code, so every .rs file is in scope.
+    return bool(TEST_PATH.search(path)) or path.endswith(".rs")
+
+
 def parse_diff(diff: str) -> dict[str, dict]:
-    """{path: {"status", "added": [...], "removed": [...], "pairs": [(old, new)]}}"""
+    """{path: {"added": [...], "removed": [...], "hunks": [(removed, added), ...]}}"""
     files: dict[str, dict] = {}
-    cur = None
-    removed_block: list[str] = []
+    cur: dict | None = None
+    in_header = False
+    hunk_removed: list[str] = []
+    hunk_added: list[str] = []
+
+    def close_hunk() -> None:
+        if cur is not None and (hunk_removed or hunk_added):
+            cur["hunks"].append((list(hunk_removed), list(hunk_added)))
+        hunk_removed.clear()
+        hunk_added.clear()
+
     for line in diff.splitlines():
         if line.startswith("diff --git "):
-            cur = None
+            close_hunk()
+            cur, in_header = None, True
             continue
-        if line.startswith("+++ "):
-            path = line[4:]
-            if path == "/dev/null":
+        if in_header:
+            if line.startswith("+++ "):
+                path = line[4:].rstrip("\t")
+                if path != "/dev/null":
+                    path = path[2:] if path.startswith("b/") else path
+                    cur = files.setdefault(path, {"added": [], "removed": [], "hunks": []})
                 continue
-            path = path[2:] if path.startswith("b/") else path
-            cur = files.setdefault(path, {"status": "M", "added": [], "removed": [], "pairs": []})
-            continue
-        if line.startswith("--- "):
-            old = line[4:]
-            if old == "/dev/null":
-                cur = None  # new file: status set when +++ arrives
-            continue
-        if line.startswith("deleted file"):
-            continue
+            if line.startswith("@@"):
+                in_header = False
+            else:
+                continue
         if cur is None:
             continue
         if line.startswith("@@"):
-            removed_block = []
+            close_hunk()
         elif line.startswith("-"):
             cur["removed"].append(line[1:])
-            removed_block.append(line[1:])
+            hunk_removed.append(line[1:])
         elif line.startswith("+"):
             cur["added"].append(line[1:])
-            if removed_block:
-                cur["pairs"].append((removed_block.pop(0), line[1:]))
+            hunk_added.append(line[1:])
+    close_hunk()
     return files
 
 
-def statuses(name_status: str) -> dict[str, str]:
-    out = {}
+def name_status_entries(name_status: str) -> list[tuple[str, int, str, str]]:
+    """[(status letter, similarity, old path, new path)]"""
+    out = []
     for line in name_status.splitlines():
         parts = line.split("\t")
-        if len(parts) >= 2:
-            out[parts[-1]] = parts[0][0]
+        if len(parts) < 2 or not parts[0]:
+            continue
+        code = parts[0]
+        sim = int(code[1:]) if code[1:].isdigit() else 100
+        old, new = (parts[1], parts[-1]) if len(parts) >= 3 else (parts[1], parts[1])
+        out.append((code[0], sim, old, new))
     return out
+
+
+def tolerance_changes(path: str, hunks: list[tuple[list[str], list[str]]], is_test: bool) -> list[str]:
+    """Pair tolerance lines by the name they assign (so an inserted comment
+    can't shift the pairing), else by position within the hunk."""
+    const_rx = TOLERANCE_CONST if is_test else TOLERANCE_CONST_UPPER
+    out = []
+
+    def is_tol(line: str) -> bool:
+        stripped = line.lstrip()
+        if stripped.startswith(COMMENT_PREFIXES):
+            return False
+        m = ASSIGNED_NAME.search(line)
+        if m:
+            # An assignment counts when the NAME is a tolerance (MAX_TOL,
+            # tolerance, eps) — not when a tolerance merely appears among
+            # the inputs (`const dec = declination(lon, lat, eps)`).
+            name = m.group(1)
+            return bool(const_rx.search(line) and (TOLERANCE_NAME.search(name)))  \
+                or bool(is_test and TOLERANCE_NAME.search(name))
+        return bool(is_test and TOLERANCE_WORD.search(line))
+
+    for removed, added in hunks:
+        r_tol = [l for l in removed if is_tol(l)]
+        a_tol = [l for l in added if is_tol(l)]
+        if not r_tol or not a_tol:
+            continue
+        by_name_r = {m.group(1): l for l in r_tol if (m := ASSIGNED_NAME.search(l))}
+        by_name_a = {m.group(1): l for l in a_tol if (m := ASSIGNED_NAME.search(l))}
+        pairs = [(by_name_r[n], by_name_a[n]) for n in by_name_r if n in by_name_a]
+        unnamed_r = [l for l in r_tol if not ASSIGNED_NAME.search(l)]
+        unnamed_a = [l for l in a_tol if not ASSIGNED_NAME.search(l)]
+        pairs += list(zip(unnamed_r, unnamed_a))
+        for old, new in pairs:
+            a, b = NUMBER.findall(old), NUMBER.findall(new)
+            if a == b or tightened(a, b):
+                continue
+            out.append(f"{path}: tolerance loosened or changed: {old.strip()[:60]!r} -> {new.strip()[:60]!r}")
+    return out
+
+
+def to_float(lit: str) -> float | None:
+    try:
+        return float(re.sub(r"_?[fiu](32|64)$", "", lit, flags=re.I).replace("_", ""))
+    except ValueError:
+        return None
+
+
+def tightened(old: list[str], new: list[str]) -> bool:
+    """Every number got smaller or stayed the same: a stricter tolerance is fine.
+    Anything not comparable number-for-number counts as a change."""
+    if len(old) != len(new) or not old:
+        return False
+    pairs = [(to_float(x), to_float(y)) for x, y in zip(old, new)]
+    if any(x is None or y is None for x, y in pairs):
+        return False
+    return all(abs(y) <= abs(x) for x, y in pairs)
 
 
 def find_problems(diff: str, name_status: str) -> list[str]:
     problems: list[str] = []
     files = parse_diff(diff)
-    st = statuses(name_status)
-    for path, status in st.items():
-        if status == "D" and (TEST_PATH.search(path) or FIXTURE_PATH.search(path)):
-            kind = "fixture/snapshot" if FIXTURE_PATH.search(path) else "test file"
-            problems.append(f"{path}: {kind} deleted")
+    entries = name_status_entries(name_status)
+    status = {new: s for s, _sim, _old, new in entries}
+
+    for s, sim, old, new in entries:
+        if s == "D":
+            # Deleting a whole test file under a test path (not a Rust source
+            # file that merely contains unit tests) or a fixture.
+            if (TEST_PATH.search(old) and not DOC_EXT.search(old)) or FIXTURE_PATH.search(old):
+                kind = "fixture/snapshot" if FIXTURE_PATH.search(old) else "test file"
+                problems.append(f"{old}: {kind} deleted")
+        elif s in ("R", "C"):
+            # A rename can hide a deletion: a test moved somewhere it no
+            # longer runs, or given a different extension.
+            if (TEST_PATH.search(old) and not DOC_EXT.search(old)) and (
+                not TEST_PATH.search(new) or ext_of(old) != ext_of(new)
+            ):
+                problems.append(f"{old} -> {new}: test file moved out of the test suite")
+            if FIXTURE_PATH.search(old):
+                if not FIXTURE_PATH.search(new):
+                    problems.append(f"{old} -> {new}: fixture/snapshot moved out of the fixtures")
+                elif sim < 100:
+                    problems.append(f"{old} -> {new}: fixture/snapshot renamed and edited")
+
     for path, d in files.items():
-        status = st.get(path, "M")
-        ext = "." + path.rsplit(".", 1)[-1] if "." in path else ""
-        if FIXTURE_PATH.search(path) and status not in ("A",):
+        st = status.get(path, "M")
+        ext = ext_of(path)
+        if FIXTURE_PATH.search(path) and st == "M":
             problems.append(f"{path}: fixture/snapshot edited")
             continue
-        # Docs that live under tests/ (a data README) are prose, not tests.
-        is_test = bool(TEST_PATH.search(path)) and not DOC_EXT.search(path)
+        is_test = is_test_file(path)
         if is_test:
             for line in d["added"]:
                 if INLINE_MARKER in line:
@@ -187,21 +316,33 @@ def find_problems(diff: str, name_status: str) -> list[str]:
                 for rx, name, exts in SKIPS:
                     if ext in exts and rx.search(line):
                         problems.append(f"{path}: adds {name}: {line.strip()[:80]}")
-                if SKIPIF.search(line) and not ENV_READ.search(line):
-                    problems.append(f"{path}: adds a conditional skip not gated on the environment: {line.strip()[:80]}")
+                if LITERAL_GATE.search(line):
+                    problems.append(f"{path}: adds a skipIf/runIf on a constant (a disguised skip): {line.strip()[:80]}")
             removed_defs = sum(1 for l in d["removed"] if TEST_DEF.search(l))
             added_defs = sum(1 for l in d["added"] if TEST_DEF.search(l))
             if removed_defs > added_defs:
                 problems.append(f"{path}: {removed_defs - added_defs} test definition(s) removed")
-        for old, new in d["pairs"]:
-            # In tests, any tolerance-bearing line counts. In source, only a
-            # tolerance *constant* (TOLERANCE, MAX_EPSILON, ...): domain values
-            # such as an astrological orb are legitimately edited there.
-            rx = TOLERANCE_WORD if is_test else TOLERANCE_CONST
-            if rx.search(old) and rx.search(new):
-                if NUMBER.findall(old) != NUMBER.findall(new):
-                    problems.append(f"{path}: tolerance changed: {old.strip()[:60]!r} -> {new.strip()[:60]!r}")
-    return problems
+        if RUNNER_CONFIG.search(path):
+            for line in d["added"]:
+                if RUNNER_SELECTION.search(line) and not line.lstrip().startswith(("#", "//")):
+                    problems.append(f"{path}: changes which tests run: {line.strip()[:80]}")
+        if path.endswith("package.json"):
+            old_scripts = [l.strip().rstrip(",") for l in d["removed"] if PKG_TEST_SCRIPT.search(l)]
+            new_scripts = [l.strip().rstrip(",") for l in d["added"] if PKG_TEST_SCRIPT.search(l)]
+            if old_scripts and old_scripts != new_scripts:
+                problems.append(f"{path}: test script changed: {old_scripts[0][:60]} -> {(new_scripts or ['(removed)'])[0][:60]}")
+        # Tolerance words (orb, delta, precision...) are test vocabulary only
+        # under a test path; in Rust source they are domain data (an aspect's
+        # orb). Tolerance *constants* are checked everywhere.
+        in_test_path = bool(TEST_PATH.search(path)) and not DOC_EXT.search(path)
+        problems += tolerance_changes(path, d["hunks"], in_test_path)
+    return list(dict.fromkeys(problems))
+
+
+def in_merge() -> bool:
+    return subprocess.run(
+        ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], capture_output=True
+    ).returncode == 0
 
 
 def main(argv: list[str]) -> int:
@@ -209,10 +350,13 @@ def main(argv: list[str]) -> int:
         rng = argv[1]
         diff = git("diff", "-U0", "--no-color", "-M", rng)
         name_status = git("diff", "--name-status", "-M", rng)
-        log_range = rng.replace("...", "..")
-        messages = git("log", "--format=%B", log_range)
-        where = f"the commits in {rng}"
+        messages = git("log", "--format=%B", rng.replace("...", ".."))
+        where = f"a commit in {rng}"
     elif len(argv) == 1:
+        # Merging main into a branch brings in changes their own commits
+        # already explained; the PR's CI range check still covers this branch.
+        if in_merge():
+            return 0
         diff = git("diff", "--cached", "-U0", "--no-color", "-M")
         name_status = git("diff", "--cached", "--name-status", "-M")
         with open(argv[0], encoding="utf-8", errors="replace") as f:
