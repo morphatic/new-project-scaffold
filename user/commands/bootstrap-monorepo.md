@@ -123,6 +123,12 @@ Omit `[workspace]` entirely if the NLSpec has zero Rust components. But if Rust 
 
 Look up current versions of prettier, cspell, markdownlint-cli. Set `packageManager` to the pnpm version the user has installed (run `pnpm -v`).
 
+Also write the release-age delay (standards v1) to a root `.npmrc`, so pnpm never installs a release younger than 3 days:
+
+```ini
+minimum-release-age=4320
+```
+
 Then run `pnpm install` at the root so the lockfile is created and shared dev deps are available.
 
 ## Step 6 — Shared configs at root
@@ -220,11 +226,9 @@ jobs:
     name: lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm

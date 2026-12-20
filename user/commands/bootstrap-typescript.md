@@ -63,6 +63,23 @@ Create `$TARGET` if it doesn't exist. `cd $TARGET` for the commands below.
 
 If there's no `$TARGET/package.json`, run `pnpm init` in `$TARGET`. Set `"type": "module"` for ESM (default for new projects unless NLSpec says CJS).
 
+**Single-app mode:** pin the package manager, so CI and every machine use the same pnpm, and `pnpm/action-setup` reads it instead of taking a `version:` input (passing both fails CI with "Multiple versions of pnpm specified"):
+
+```bash
+pnpm pkg set packageManager="pnpm@$(pnpm -v)"
+```
+
+(In workspace mode the root `package.json` already carries it — `/bootstrap-monorepo` step 5.)
+
+**Release-age delay (standards v1):** if the repo root has no `.npmrc` with it yet, create one so pnpm never installs a release younger than 3 days (compromised releases are usually yanked within that window):
+
+```ini
+# .npmrc (repo root)
+minimum-release-age=4320
+```
+
+`4320` is minutes. Security fixes that need a newer version get an explicit, reviewed exception (`minimum-release-age-exclude[]=<pkg>`), never a lowered global value.
+
 In workspace mode: give the package a real `"name"` (e.g., `"@<repo>/<target-leaf>"`) so `pnpm add --filter` works later.
 
 ### 5. Install dev dependencies
@@ -248,8 +265,8 @@ Open `.github/workflows/ci.yml`.
 **Single-app mode (`$TARGET == "."`):** uncomment the TS block in the existing `test` job. Pin `actions/setup-node` to the verified Node LTS:
 
 ```yaml
-- uses: pnpm/action-setup@v6
-- uses: actions/setup-node@v6
+- uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+- uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
   with:
     node-version: <verified current LTS>
     cache: pnpm
@@ -270,11 +287,9 @@ Open `.github/workflows/ci.yml`.
       run:
         working-directory: <TARGET>
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: <verified current LTS>
           cache: pnpm
@@ -287,6 +302,12 @@ Open `.github/workflows/ci.yml`.
 ```
 
 Then append the new job name to the aggregate `ci` job's `needs:` list. Required-check protection already points at `CI (required check)`, so adding a package = one `needs:` edit.
+
+Then, after editing any workflow, pin the actions you added to commit SHAs (standards v1):
+
+```bash
+python3 ~/dev/new-project-scaffold/tools/pin_actions.py .github/workflows/*.yml
+```
 
 ### 12. Enable dependabot npm updates
 

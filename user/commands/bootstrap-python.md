@@ -188,7 +188,7 @@ Open `.github/workflows/ci.yml`.
 **Single-app mode (`$TARGET == "."`):** replace the placeholder step in the existing `test` job with:
 
 ```yaml
-- uses: astral-sh/setup-uv@v9
+- uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
   with:
     enable-cache: true
 - run: uv python install
