@@ -280,13 +280,32 @@ EOF
   cd "$TARGET_DIR"
   # Pin the initial branch to `main` regardless of the user's
   # `init.defaultBranch` global config. We conditionally create `develop` below.
-  git init --quiet --initial-branch=main
+  #
+  # `--initial-branch` is honoured only when git actually creates the repo; on
+  # a re-init (the --force path into an existing repo) git ignores it with a
+  # warning. So only pass it for a fresh repo, and for an existing repo with
+  # no commits yet (unborn HEAD, e.g. a bare `git init` that created
+  # `develop`), point HEAD at `main` by hand.
+  if [[ -d .git ]]; then
+    git init --quiet
+    if ! git rev-parse --verify --quiet HEAD >/dev/null; then
+      git symbolic-ref HEAD refs/heads/main
+    fi
+  else
+    git init --quiet --initial-branch=main
+  fi
   git config commit.template .gitmessage
 
   # Initial commit before installing hooks so we don't trip the
   # no-commit-on-protected-branch guard on the scaffold commit itself.
+  # --no-verify covers the --force path, where an existing repo may already
+  # have hooks installed (e.g. a re-scaffold).
+  #
+  # On the --force path into a repo that already has commits, this lands as a
+  # second commit on whatever branch is checked out. That is deliberate: the
+  # scaffold never rewrites history it did not create (#6).
   git add .
-  git commit --quiet -m "chore: initial project structure
+  git commit --quiet --no-verify -m "chore: initial project structure
 
 Scaffolded via new-project. Includes plinth/ with empty NLSpec tier
 templates, features/ Gherkin scaffold, baseline config (.editorconfig,
@@ -302,23 +321,51 @@ pointing into plinth/."
     echo "     Then run: lefthook install"
   fi
 
+  # Normalize the branch topology. The fresh-repo path is simple: the
+  # commit above is on `main`, `develop` (if wanted) is created beside it, and
+  # we switch to it so the user's next commit lands on the integration branch.
+  #
+  # The --force-into-an-existing-repo path (#6) may start on any branch, with
+  # or without `main`/`develop` already present. Rules, so nothing the user
+  # already had is lost:
+  #   - never rename or move an existing branch;
+  #   - create `main` only if missing, at the scaffold commit, and `develop`
+  #     only if missing, from `main` (it is always forked from `main`);
+  #   - switch to the target branch only if it contains the scaffold commit,
+  #     otherwise stay put and say so (see the summary below).
+  git rev-parse --verify --quiet refs/heads/main >/dev/null || git branch main
+  target=main
   if [[ "$WITH_STAGING" == "yes" ]]; then
-    # Create develop as a sibling of main at the same commit; switch to it so
-    # the user's next commit lands on develop (the integration branch).
-    git branch develop
-    git checkout --quiet develop
+    git rev-parse --verify --quiet refs/heads/develop >/dev/null || git branch develop main
+    target=develop
+  fi
+  if git merge-base --is-ancestor HEAD "refs/heads/$target"; then
+    git checkout --quiet "$target"
   fi
 )
 
 # --- done ---------------------------------------------------------------
 
+CURRENT_BRANCH="$(git -C "$TARGET_DIR" symbolic-ref --quiet --short HEAD || echo '(detached)')"
+TARGET_BRANCH="main"
+[[ "$WITH_STAGING" == "yes" ]] && TARGET_BRANCH="develop"
+
 echo ""
 echo "Done. $PROJECT_SLUG scaffolded."
 echo ""
 if [[ "$WITH_STAGING" == "yes" ]]; then
-  echo "Branching: two-tier (main + develop). Current branch: develop."
+  echo "Branching: two-tier (main + develop). Current branch: $CURRENT_BRANCH."
 else
-  echo "Branching: trunk-based (main only). Current branch: main."
+  echo "Branching: trunk-based (main only). Current branch: $CURRENT_BRANCH."
+  if git -C "$TARGET_DIR" rev-parse --verify --quiet refs/heads/develop >/dev/null; then
+    echo "  ⚠ A 'develop' branch already existed and was left in place. Trunk-based"
+    echo "     projects don't use it; delete it once nothing depends on it."
+  fi
+fi
+if [[ "$CURRENT_BRANCH" != "$TARGET_BRANCH" ]]; then
+  echo "  ⚠ The scaffold commit is on '$CURRENT_BRANCH', not '$TARGET_BRANCH': the existing"
+  echo "     '$TARGET_BRANCH' branch does not contain it and was left untouched."
+  echo "     Bring it across with a PR from '$CURRENT_BRANCH' into '$TARGET_BRANCH'."
 fi
 echo ""
 echo "Next steps:"
