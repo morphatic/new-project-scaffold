@@ -20,8 +20,7 @@ on:
       - main
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 # Serialize runs: queue rather than cancel, because every push to main
 # must get its release-PR update.
@@ -33,6 +32,9 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
     steps:
@@ -106,52 +108,72 @@ jobs:
             exit 1
           fi
 
-          with_component=$(jq -rn --argjson c "$config" '$c["include-component-in-tag"] // false')
-          v=$(jq -rn --argjson c "$config" 'if ($c["include-v-in-tag"] // true) then "v" else "" end')
-
-          # One line per released package: <path> <version> <component or ->.
-          # tr -d '\r' keeps this correct under jq builds that emit CRLF.
+          # The tag name, rebuilt the way release-please builds it
+          # (strategies/base.ts, node.ts, rust.ts, util/tag-name.ts):
+          #   - each setting comes from the package entry, else the top level,
+          #     else release-please's default; booleans are tested with has(),
+          #     because jq's `//` treats false as missing;
+          #   - release-type defaults to node; include-component-in-tag and
+          #     include-v-in-tag default to true; tag-separator to "-";
+          #   - component = `component`, else `package-name`, else the
+          #     package's own name (node: package.json; rust: Cargo.toml);
+          #     python/simple packages have no derived component;
+          #   - node names drop their npm scope (@scope/pkg -> pkg);
+          #   - tag = <component><sep>v<version> when there is a component and
+          #     include-component-in-tag is on, else v<version>.
+          # Packages that never get a tag (draft releases without
+          # force-tag-creation, skip-github-release) are reported and skipped.
+          # One line per released package, fields separated by ASCII 0x1F
+          # (not tab: tab is IFS whitespace, so `read` would collapse an empty
+          # field such as the "v" of include-v-in-tag: false):
+          #   path version release-type with-component v sep component skip
           entries=$(jq -rn --argjson m "$manifest" --argjson c "$config" '
+            def pick($p; $k; $d): if ($p | has($k)) then $p[$k] elif ($c | has($k)) then $c[$k] else $d end;
             $m | to_entries[] | select(.value != "0.0.0")
-            | (($c.packages[.key] // {}) as $p | ($p.component // $p["package-name"] // "-")) as $comp
-            | "\(.key) \(.value) \($comp)"' | tr -d '\r')
+            | .key as $path | .value as $version
+            | (($c.packages // {})[$path] // {}) as $p
+            | [ $path, $version,
+                pick($p; "release-type"; "node"),
+                (pick($p; "include-component-in-tag"; true) | tostring),
+                (if pick($p; "include-v-in-tag"; true) then "v" else "" end),
+                pick($p; "tag-separator"; "-"),
+                ($p.component // $p["package-name"] // $c.component // $c["package-name"] // "-"),
+                (if pick($p; "skip-github-release"; false) then "skip-github-release"
+                 elif pick($p; "draft"; false) and (pick($p; "force-tag-creation"; false) | not) then "draft"
+                 else "-" end)
+              ] | join("\u001f")' | tr -d '\r')
 
           if [ -z "$entries" ]; then
             echo "No released versions in the manifest yet (all 0.0.0); nothing to verify."
             exit 0
           fi
 
-          all_tags=""
+          derived_component() { # <path> <release-type>
+            local dir="$1"; [ "$dir" = "." ] && dir="" || dir="${dir}/"
+            case "$2" in
+              node) raw "${dir}package.json" 2>/dev/null | jq -r '.name // empty' 2>/dev/null | tr -d '\r' || true ;;
+              rust) raw "${dir}Cargo.toml" 2>/dev/null \
+                      | awk '/^\[/{p=($0=="[package]")} p && /^[ \t]*name[ \t]*=/{gsub(/.*=[ \t]*"|".*/,""); print; exit}' \
+                      | tr -d '\r' || true ;;
+              *) ;;
+            esac
+          }
+
           missing=0
-          while read -r path version comp; do
-            if [ "$with_component" != "true" ]; then
-              expected="${v}${version}"
+          while IFS=$'\x1f' read -r path version rtype with_comp v sep comp skip; do
+            if [ "$skip" != "-" ]; then
+              echo "::notice::${path} ${version}: ${skip} is set, so release-please creates no tag; not checked."
+              continue
+            fi
+            if [ "$comp" = "-" ]; then
+              comp=$(derived_component "$path" "$rtype")
+            fi
+            # release-please normalizes node names by dropping the npm scope.
+            [ "$rtype" = "node" ] && comp="${comp#@*/}"
+            if [ -n "$comp" ] && [ "$with_comp" = "true" ]; then
+              expected="${comp}${sep}${v}${version}"
             else
-              # Tags are `<component>-v<version>`. release-please takes the
-              # component from the config, else from the package itself; for
-              # node packages that is the package.json name without its npm
-              # scope (@scope/armilla-core -> armilla-core).
-              if [ "$comp" = "-" ]; then
-                name=$(raw "${path}/package.json" 2>/dev/null | jq -r '.name // empty' 2>/dev/null | tr -d '\r' || true)
-                if [ -n "$name" ]; then
-                  comp=$(printf '%s' "$name" | sed -e 's#^@[^/]*/##')
-                fi
-              fi
-              if [ "$comp" != "-" ]; then
-                expected="${comp}-${v}${version}"
-              else
-                # Component unknown (e.g. a Cargo or Python package): accept
-                # any tag ending in -v<version>. Weaker, but still catches a
-                # version that was never released at all.
-                [ -n "$all_tags" ] || all_tags=$(gh api --paginate "repos/${REPO}/git/matching-refs/tags/" --jq '.[].ref' | tr -d '\r')
-                if printf '%s\n' "$all_tags" | grep -Eq -- "-${v}${version//./\\.}\$"; then
-                  echo "Verified ${path} ${version} is tagged (matched by version suffix)."
-                else
-                  echo "::error::${path} records ${version}, but no tag ends in -${v}${version}."
-                  missing=1
-                fi
-                continue
-              fi
+              expected="${v}${version}"
             fi
             if tag_exists "$expected"; then
               echo "Verified ${expected} is tagged."
