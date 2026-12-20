@@ -64,7 +64,7 @@ new-project --force                 # allow scaffolding into a non-empty folder
 
 What you get:
 
-- `plinth/` — agent-facing context (specs, research, planning). See `plinth/README.md`.
+- `plinth/` — agent-facing context (specs, research, planning). See `plinth/README.md`. This repo's own `plinth/planning/quarterly-standards-review.md` is the checklist for the quarterly standards review.
 - `plinth/specs/<slug>.nlspec.{index,md,rationale.md}` — empty tiered NLSpec templates.
 - `plinth/planning/bootstrap-language.md` — stub checklist to run once a stack is chosen.
 - `features/README.md` + `features/example.feature` — Gherkin/BDD scaffold. The `/bootstrap-<lang>` commands wire up the matching runner based on whether the project has a UI: `cucumber-rs` (Rust), `pytest-bdd` (Python), `@cucumber/cucumber` (plain TS CLI/lib), `playwright-bdd` (Next.js, Tauri — real browser against the frontend; Tauri mocks IPC). Unit tests run via `pnpm test` / `cargo test` / `uv run pytest`; E2E suites run via `pnpm test:e2e`.
@@ -78,14 +78,18 @@ What you get:
 - `.github/hooks/no-push-to-protected.sh` — pre-push, blocks pushes from a protected branch.
 - `.github/workflows/ci.yml` — compute-budget CI (pattern ported from heliotrek): a `changes` path-filter job gates `test` and `audit` so pushes only run jobs whose inputs could have changed; `lint` always runs; a weekly full-matrix schedule + `workflow_dispatch` keep the filters honest; every job carries `timeout-minutes`; the `CI (required check)` aggregate accepts success-or-skipped via `jq`. Test job has commented per-language templates to uncomment.
 - `.github/workflows/audit.yml` — reusable dependency-advisory workflow: called from ci.yml when the dependency graph changes, plus a daily self-schedule so new CVEs surface even when no code is moving. Ecosystem steps activate automatically when a lockfile appears.
-- `.github/PULL_REQUEST_TEMPLATE.md` — What / Why / Testing / Spec impact / Checklist.
+- `.github/PULL_REQUEST_TEMPLATE.md` — What / Why / Testing (with "protects X; would fail if Y" per new test, local checks, mutation result, manual-test steps) / Spec impact / Review (level + rubric line, external-review findings log) / Checklist.
 - `.github/ISSUE_TEMPLATE/` — structured bug / enhancement / docs forms (intent, acceptance criteria, spec anchor, visible-UI flag).
 - `.github/dependabot.yml` — monthly, minor+patch grouped into one PR per ecosystem (majors individual); npm/cargo/pip blocks commented and ready to enable.
 - `.github/workflows/dependabot-auto-merge.yml` — auto-enables squash-merge on dependabot patch PRs once required checks pass.
 - `.github/workflows/release-please.yml` + `release-please-config.json` + `.release-please-manifest.json` — release-please reads the Conventional Commits on `main` and opens/maintains a release PR with version bump + `CHANGELOG.md`. Merging that PR tags the release. Default release-type is `simple` (manages `version.txt` + changelog); switch to `node`/`rust`/`python` in the config when the stack is chosen.
   - **`separate-pull-requests` must stay `true`, and do not add a `pull-request-title-pattern`.** Either one makes a merged release PR silently do nothing — no tag, no release, no publish — on a green workflow run, and then wedge every later release until a tag is created by hand. `separate-pull-requests: false` enables release-please's Merge plugin, which rebuilds the release PR on a branch with no component segment; on merge the component mismatches and `buildRelease()` bare-returns. With one package, `true` still produces exactly one PR. The `lint` job enforces both rules, so the mistake fails on the PR that introduces it rather than at release time.
 - `.github/setup-github.sh` — one-shot GitHub config: squash-merge only, auto-delete branches, standard labels (`priority:*`, `NOT4AI`), branch protection on `main` (+ `develop` when two-tier), required status check = `CI (required check)`, `enforce_admins: true`.
-- `CLAUDE.md` — pointer into `plinth/`, plus git-workflow, PR-workflow (never merge without explicit approval; manual-test steps + wait), external-service (no silent provider swaps; aesthetics is Morgan's call) and hard TDD discipline rules (tests-first; never skip/disable; never edit a test to make it pass; done means the full suite passes).
+- `AGENTS.md` — **the shared working contract** (standards v1, #9), identical in every repo and read natively by Codex: planning and check-ins, merge/release/deploy approval, cross-repo rules, git and CI-cost rules, supply chain, secrets, the eight-point "meaningful test" bar and test-audit process, code-review levels, model routing and `/handoff`. Synced from `templates/AGENTS.md`; never edited in a project.
+- `CLAUDE.md` — imports `@AGENTS.md`, then holds only project specifics: what the project is, `plinth/` pointers, its branching model and PR target, its test command and coverage floor, and the **current state** section that `/handoff` keeps current.
+- `plinth/deviations.md` — where a project records a deliberate exception to (or project-specific addition to) the standards. A listed deviation is a decision, not drift.
+- `plinth/STANDARDS_VERSION` — the standards version this project was synced to (`templates/plinth/STANDARDS_VERSION`).
+- `plinth/test-audit-log.md` — the test-audit process and the log of removal decisions, accepted and rejected.
 - Initial git commit on `main`, then a switch to `develop` (if two-tier). Lefthook installed.
 
 Next:
