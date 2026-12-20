@@ -1,0 +1,13 @@
+# Files install.sh removes from ~/.claude/ because they were retired from user/.
+# One path per line, relative to ~/.claude/. Lines starting with # are ignored.
+#
+# Retired in standards v1 (morphatic/new-project-scaffold#11):
+#   compound-approver: its "safe" list approved `cd x && gh pr merge N`; auto
+#     mode now does the job it was built for.
+#   gitignore-autoupdate: never fired in a real repo since spring 2026; every
+#     scaffolded repo ships a complete .gitignore.
+hooks/compound-approver.py
+hooks/compound-approver-config.json
+hooks/compound-approver.log
+hooks/gitignore-autoupdate.py
+hooks/gitignore-autoupdate.log
