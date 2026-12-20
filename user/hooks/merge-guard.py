@@ -125,7 +125,8 @@ def current_branch(cwd: str | None) -> str | None:
             ["git", "symbolic-ref", "--quiet", "--short", "HEAD"],
             cwd=cwd or None,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -213,7 +214,9 @@ def reasons_for(command: str, cwd: str | None) -> list[str]:
 
 def main() -> None:
     try:
-        payload = json.load(sys.stdin)
+        # Bytes, decoded explicitly: hooks run under whatever `python3` is on
+        # PATH, and a cp1252 default would choke on non-ASCII and fail open.
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
         if payload.get("tool_name") != "Bash":
             sys.exit(0)
         command = (payload.get("tool_input") or {}).get("command") or ""

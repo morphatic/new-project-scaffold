@@ -206,7 +206,8 @@ def cmd_mcp(dry_run: bool) -> int:
                 [claude, "mcp", "add-json", "-s", "user", name, "-"],
                 input=json.dumps(entry),
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
             ).returncode
 
