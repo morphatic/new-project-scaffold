@@ -188,6 +188,20 @@ To use `/spec-quick` in a non-scaffolded project, copy it from `templates/claude
 
 ---
 
+## Keeping projects in sync with the standards
+
+The standards live here; each project carries copies. `templates/standards-manifest.json` lists every synced file and how it syncs:
+
+| Mode | Files | What sync does |
+| --- | --- | --- |
+| `exact` | `AGENTS.md`, `plinth/coding-standards-*.md` (the ones the project uses), `.github/hooks/*`, PR template, `labels.json`, `setup-github.sh`, review configs | copied verbatim |
+| `create` | `plinth/deviations.md`, `plinth/test-audit-log.md` | written only if missing (project-owned after that) |
+| `review` | `ci.yml`, `lefthook.yml`, the other workflows, `dependabot.yml` | never overwritten: the diff is shown for a person or agent to merge |
+
+- **Check** (read-only; what the weekday digest runs, filing a `standards-sync` issue when a repo is behind — it never changes a repo): `python3 tools/standards_sync.py --check <project-dir>` (`--json` for machines). Exit 1 when behind.
+- **Sync** from a thread opened in that project: `/standards-sync`, which runs `python3 ~/dev/new-project-scaffold/tools/standards_sync.py --apply .`, walks through the review diffs and the first-time `@AGENTS.md` adoption, and opens a `chore/standards-sync` PR.
+- **Opt a file out** with a line `sync-skip: <path>` in the project's `plinth/deviations.md`, next to the reason.
+
 ## Adding the tooling to an existing (non-scaffolded) project
 
 The global hooks and user-level slash commands already apply. To opt into the lint hook:
