@@ -31,16 +31,33 @@ for arg in "$@"; do
 done
 [[ ${#repos[@]} -eq 0 ]] && { echo "usage: bash tools/apply_labels.sh [--dry-run] owner/repo..." >&2; exit 2; }
 
+command -v jq >/dev/null 2>&1 || { echo "apply_labels.sh: jq is required" >&2; exit 1; }
+
+failed=0
 for repo in "${repos[@]}"; do
   echo "== $repo"
+  # Names are case-insensitive on GitHub: rename a variant spelling
+  # (e.g. Not4AI) to the standard one rather than silently keeping it.
+  existing=$(gh label list --repo "$repo" --limit 200 --json name --jq '.[].name' | tr -d '\r')
   while IFS=$'\t' read -r name color desc; do
     [[ -z "$name" ]] && continue
+    found=$(awk -v n="$name" 'tolower($0) == tolower(n) { print; exit }' <<<"$existing")
     if [[ $DRY_RUN -eq 1 ]]; then
-      echo "  [dry-run] $name ($color)"
-    elif gh label create "$name" --repo "$repo" --color "$color" --description "$desc" --force >/dev/null 2>&1; then
+      [[ -n "$found" && "$found" != "$name" ]] && echo "  [dry-run] rename $found -> $name"
+      echo "  [dry-run] $name ($color)$([[ -n "$found" ]] && echo ' — updates color/description' || echo ' — new')"
+      continue
+    fi
+    if [[ -n "$found" && "$found" != "$name" ]]; then
+      if ! err=$(gh label edit "$found" --repo "$repo" --name "$name" 2>&1); then
+        echo "  ⚠ could not rename $found -> $name: $err" >&2; failed=1; continue
+      fi
+    fi
+    if err=$(gh label create "$name" --repo "$repo" --color "$color" --description "$desc" --force 2>&1); then
       echo "  ✓ $name"
     else
-      echo "  ⚠ could not apply: $name" >&2
+      echo "  ⚠ could not apply $name: $err" >&2
+      failed=1
     fi
   done < <(jq -r '.[] | [.name, .color, .description] | @tsv' < "$LABELS" | tr -d '\r')
 done
+exit $failed

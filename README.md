@@ -31,7 +31,8 @@ Installed globally on the machine:
 | `cspell` | Lint hook invokes it when a project has `cspell.json` | `pnpm add -g cspell` |
 | `markdownlint-cli` | Lint hook invokes `markdownlint` when a project has `.markdownlint.json` | `pnpm add -g markdownlint-cli` |
 | `lefthook` | Scaffolded repos use it for pre-commit / commit-msg / pre-push hooks | `pnpm add -g lefthook` |
-| `gh` CLI | `setup-github.sh` applies branch protection, merge strategy, and default-branch settings via `gh api` | `winget install GitHub.cli`, then `gh auth login` |
+| `gh` CLI | `setup-github.sh` applies branch protection, merge strategy, labels, Actions and security settings via `gh api` | `winget install GitHub.cli`, then `gh auth login` |
+| `jq` | `setup-github.sh` and `tools/apply_labels.sh` read `labels.json`; CI guard steps use it too | `winget install jqlang.jq` |
 | `uv` (Python stacks only) | `/bootstrap-python` uses it for environments, dependencies, and interpreter installs | `winget install astral-sh.uv` (or `curl -LsSf https://astral.sh/uv/install.sh \| sh`) |
 | `prodkit` (optional) | `/spec-interview` slash command reads its framework | `git clone https://github.com/ramybarsoum/prodkit ~/dev/prodkit` |
 
@@ -89,8 +90,7 @@ What you get:
   - the standard labels from `.github/labels.json`: type, `priority:*`, `blocked`, `cross-repo`, `NOT4AI`, `review:external`, `maintenance`, `standards-sync`, `standards-v1`;
   - branch protection on `main` (+ `develop` when two-tier), required status check = `CI (required check)`, `enforce_admins: true`;
   - **supply chain (standards v1):** actions must be pinned to full SHAs, read-only default `GITHUB_TOKEN`, a ruleset stopping release tags (`v*`, `*-v*`) being deleted or moved, `release` (and, two-tier, `production`) environments requiring your approval, and the free security features (Dependabot alerts and security updates; secret scanning and push protection on public repos only). Each of these is best-effort: one your plan doesn't include is reported and skipped.
-- `.coderabbit.yaml` and `.greptile/config.json` — external (level 2) review, **on request only**: automatic review off; a review runs on the `review:external` label or an `@coderabbitai review` / `@greptileai` comment. Bots are excluded.
-- To roll the label set out to an existing repo: `bash tools/apply_labels.sh [--dry-run] owner/repo...` (only creates or updates; never deletes a repo's own labels).
+- `.coderabbit.yaml` and `.greptile/config.json` — external (level 2) review, **on request only**, automatic review off. CodeRabbit: the `review:external` label starts a review, or comment `@coderabbitai review`. Greptile: add the label **and** comment `@greptileai` (its docs describe the label as a filter, not a trigger). Only Morgan's PRs are reviewed by Greptile; bot PRs are ignored by CodeRabbit.
 - `CLAUDE.md` — pointer into `plinth/`, plus git-workflow, PR-workflow (never merge without explicit approval; manual-test steps + wait), external-service (no silent provider swaps; aesthetics is Morgan's call) and hard TDD discipline rules (tests-first; never skip/disable; never edit a test to make it pass; done means the full suite passes).
 - Initial git commit on `main`, then a switch to `develop` (if two-tier). Lefthook installed.
 
@@ -204,7 +204,9 @@ The global hooks and user-level slash commands already apply. To opt into the li
 
 To opt into the git workflow bundle:
 
-1. Copy `templates/lefthook.yml`, `templates/gitmessage` → `.gitmessage`, and `templates/github/` → `.github/` into the project.
+1. Copy `templates/lefthook.yml`, `templates/gitmessage` → `.gitmessage`, and `templates/github/` → `.github/` into the project, plus the review configs (`templates/config/.coderabbit.yaml` → `.coderabbit.yaml`, `templates/config/greptile.json` → `.greptile/config.json`).
+   - Apply the standard labels with `bash tools/apply_labels.sh [--dry-run] owner/repo` (from this repo). It creates or updates labels, renames case variants such as `Not4AI` → `NOT4AI`, standardizes colors and descriptions, and never deletes a repo's own labels.
+   - **Before running the new `setup-github.sh` on an existing repo:** pin its workflows to SHAs (`tools/pin_actions.py`; enforcement is skipped until they are), and if its release-please runs on the default token, note that the script leaves "Actions can create PRs" alone so release PRs keep working.
 2. `chmod +x .github/hooks/*.sh .github/setup-github.sh`.
 3. `git config commit.template .gitmessage` and `lefthook install`.
 4. After first push: `bash .github/setup-github.sh` (add `--trunk-only` if no `develop` branch).
@@ -259,7 +261,8 @@ The gitignore-autoupdate and tdd-guard hooks need no per-project setup — they 
       dependabot.yml               # monthly grouped update schedule per ecosystem
       release-please-config.json   # release-please config (release-type, changelog sections)
       .release-please-manifest.json  # tracks current version (starts at 0.0.0)
-      setup-github.sh              # one-shot branch protection + labels + merge-strategy setup
+      setup-github.sh              # repo settings: protection, labels, supply chain, security (re-runnable; --dry-run)
+      labels.json                  # the standard label set
       hooks/                       # scripts referenced from lefthook.yml
         no-commit-on-protected.sh
         conventional-commits.sh
