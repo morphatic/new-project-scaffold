@@ -177,6 +177,13 @@ done
 cp "$TEMPLATES_DIR/lefthook.yml" "$TARGET_DIR/lefthook.yml"
 cp "$TEMPLATES_DIR/gitmessage"   "$TARGET_DIR/.gitmessage"
 
+# The shared working contract (AGENTS.md is what Codex reads; CLAUDE.md
+# imports it) and the standards bookkeeping in plinth/.
+cp "$TEMPLATES_DIR/AGENTS.md"                    "$TARGET_DIR/AGENTS.md"
+cp "$TEMPLATES_DIR/plinth/STANDARDS_VERSION"     "$TARGET_DIR/plinth/STANDARDS_VERSION"
+cp "$TEMPLATES_DIR/plinth/deviations.md"         "$TARGET_DIR/plinth/deviations.md"
+cp "$TEMPLATES_DIR/plinth/test-audit-log.md"     "$TARGET_DIR/plinth/test-audit-log.md"
+
 # .github/ (workflows, PR template, setup script, lefthook scripts).
 cp -r "$TEMPLATES_DIR/github" "$TARGET_DIR/.github"
 chmod +x "$TARGET_DIR/.github/setup-github.sh" 2>/dev/null || true
@@ -188,10 +195,12 @@ if [[ "$WITH_STAGING" == "yes" ]]; then
   BRANCH_MODEL_DESC="two-tier (\`main\` + \`develop\`). Feature branches merge into \`develop\`; \`develop\` merges into \`main\` for release."
   PROTECTED_BRANCHES="\`main\` and \`develop\`"
   DEFAULT_TARGET="develop"
+  SETUP_FLAG=""
 else
   BRANCH_MODEL_DESC="trunk-based (\`main\` only). Feature branches merge directly into \`main\`."
   PROTECTED_BRANCHES="\`main\`"
   DEFAULT_TARGET="main"
+  SETUP_FLAG=" --trunk-only"
 fi
 
 cat > "$TARGET_DIR/CLAUDE.md" <<EOF
@@ -199,53 +208,30 @@ cat > "$TARGET_DIR/CLAUDE.md" <<EOF
 
 $PROJECT_DESC
 
-## Working in this project
+@AGENTS.md
 
-This project follows Morgan's standard conventions:
+\`AGENTS.md\` (imported above) is the shared working contract for every repo in the ecosystem: planning, merging and release approval, git, supply chain, secrets, testing and review. It is synced from \`new-project-scaffold\` — don't edit it here. This file holds only what is specific to **$PROJECT_SLUG**. Deliberate exceptions to the contract are recorded in \`plinth/deviations.md\`.
+
+## Working in this project
 
 - **\`plinth/\`** holds all agent-facing context: specs, research, and planning. Load from here when you need background on the project.
 - **Specs use the tiered NLSpec format** (index + contract + rationale). Start with \`plinth/specs/$PROJECT_SLUG.nlspec.index.md\` to orient, then load the contract (\`.nlspec.md\`) for implementation work. Pull the rationale (\`.nlspec.rationale.md\`) only when you hit a judgment call.
-- **Slash commands:** \`/spec-quick\` to draft an NLSpec from a freeform description, \`/spec-interview\` for the structured interview flow, \`/spec-audit\` for completeness audits.
+- **Slash commands:** \`/spec-quick\` to draft an NLSpec from a freeform description, \`/spec-interview\` for the structured interview flow, \`/spec-audit\` for completeness audits, \`/handoff\` at every task boundary.
+- **Standards version:** \`plinth/STANDARDS_VERSION\`. Coding standards for the chosen stack land in \`plinth/coding-standards-<lang>.md\` via \`/bootstrap-<lang>\`.
 
-## Git workflow
+## Git in this repo
 
 Branching model: $BRANCH_MODEL_DESC
 
-Rules (enforced by lefthook + CI, not just convention):
+- Protected branches: $PROTECTED_BRANCHES (lefthook blocks commits and pushes from them; branch protection blocks them on GitHub).
+- Open PRs against \`$DEFAULT_TARGET\`: \`gh pr create --base $DEFAULT_TARGET --fill\`.
+- The first time the repo is pushed to GitHub, run \`bash .github/setup-github.sh$SETUP_FLAG\` to apply branch protection, squash-only merges, labels and default-branch settings.
 
-- **Never commit directly to $PROTECTED_BRANCHES.** The pre-commit hook blocks this. Create a working branch: \`git checkout -b feat/<slug>\` or \`fix/<slug>\`, \`chore/\`, \`docs/\`, \`refactor/\`, \`test/\`, \`perf/\`.
-- **Commit messages use Conventional Commits.** The commit-msg hook enforces the format \`<type>[(<scope>)][!]: <subject>\`. See \`.gitmessage\` for the reference.
-- **Never push directly to $PROTECTED_BRANCHES.** Pre-push hook blocks this; open a PR with \`gh pr create --base $DEFAULT_TARGET --fill\`.
-- **Merge via squash only.** Configured at the repo level by \`.github/setup-github.sh\`.
-- **Wait for CI after EVERY push, not just the first of a session.** \`gh pr checks --watch <num>\`. Never use \`--admin\` to bypass.
-- **After merge, branches are auto-deleted** (repo setting).
+## Testing in this repo
 
-The first time the repo is pushed to GitHub, run \`bash .github/setup-github.sh\` to apply branch protection, merge strategy, labels, and default-branch settings.
-
-## Pull request workflow
-
-- **Never merge without Morgan's explicit approval.** The flow: discuss and plan, implement via TDD, open the PR when CI is green, then post a summary **with explicit manual-test steps** and WAIT. Morgan runs the app and gives feedback; iterate until he explicitly says "merge" / "ship it". This applies even in \`/loop\` or auto mode.
-- For trivial changes with no user-facing surface, you may *propose* skipping manual verification — as a question, not a unilateral decision.
-- **Call out visible UI changes explicitly in the PR description** (screenshot if practical). Aesthetic quality — styling, layout, customer-visible copy, color, type, spacing, icons, animation — is Morgan's call, not the agent's. Never bury an aesthetic delta under "refactor" or "test infrastructure".
-
-## External services and dependencies
-
-- **Never silently swap a provisioned external service** (geocoder, auth, payments, analytics, hosting, …) to work around a bug. The default diagnosis is "the call site is wrong", not "the service is wrong". If a swap genuinely seems right, propose it and wait.
-- Low-stakes transitive dependency swaps with no behavior change are fine — but say so in the PR for auditability.
-
-## Testing discipline
-
-This project uses test-driven development. These rules are **hard constraints**, not suggestions:
-
-1. **Tests come before code.** For any new behavior, write the test (unit or \`features/*.feature\` scenario) first, run it, and confirm it fails for the right reason. Only then write implementation.
-2. **A failing test means the code is wrong.** When a test fails, the default diagnosis is a bug in the code under test. Treat "the test is wrong" as a hypothesis that needs evidence, not the starting assumption.
-3. **Never modify a test to make it pass.** If a test needs to change, the change is driven by a deliberate spec update — document the reason in the commit message, and update \`plinth/specs/\` to match.
-4. **Never skip, disable, or delete a failing test to unblock yourself.** No \`.skip\`, \`.only\`, \`xit\`, \`xdescribe\`, \`@pytest.mark.skip\`, \`@Ignore\`, \`#[ignore]\`, \`t.Skip\`, gherkin \`@skip\`/\`@ignore\`/\`@wip\`. The \`tdd-guard\` hook blocks these edits globally; if the hook is ever off, the rule still applies. If a test seems genuinely obsolete or a skip seems genuinely warranted (e.g. "it's slow"), ask Morgan first — then delete/skip with a commit message explaining why.
-5. **"Done" means the full suite passes.** Run \`pnpm test\` / \`cargo test\` / the project's suite command before declaring a task complete. Type-checks and linters pass is necessary but not sufficient.
-6. **Acceptance tests live in \`features/\`.** User-visible behaviors get a Gherkin scenario. See \`features/README.md\` for the workflow and the per-stack runner setup.
-7. **Tests are first-class code.** Same quality bar for naming, structure, and review. Flaky tests are bugs; fix them, don't retry-loop them.
-
-These rules exist because the worst failure mode for agent-driven development is green tests that don't reflect reality. Keep the feedback loop honest.
+- Test suite command: *(set by \`/bootstrap-<lang>\`; until then there is no suite).*
+- Acceptance tests (apps only) live in \`features/\`; see \`features/README.md\` for the runner.
+- Coverage floor: *(set when the stack lands; record it here and in CI, and only ever raise it).*
 
 ## Current state
 
