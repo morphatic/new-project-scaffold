@@ -1,7 +1,16 @@
 name: CI
 
-# All node-based actions pinned to major versions that run on Node 22+ runtime.
-# If you ever downgrade an action, verify its action.yml doesn't request node20.
+# Supply chain (standards v1, morphatic/new-project-scaffold#9):
+#   - Every action is pinned to a commit SHA with its version as a trailing
+#     comment (`@<sha> # v1.2.3`). Dependabot's github-actions entry keeps the
+#     pins current; `new-project` resolves them at scaffold time and the
+#     quarterly standards review refreshes the templates
+#     (tools/pin_actions.py in new-project-scaffold).
+#   - The default GITHUB_TOKEN is read-only (top-level `permissions`). A job
+#     that needs more asks for exactly that, on the job.
+#   - Never interpolate `${{ ... }}` into a `run:` script. Pass values through
+#     `env:` and use them as shell variables, so nothing user-controlled is
+#     ever parsed as shell.
 #
 # Compute-budget architecture (ported from heliotrek issue #206): the
 # `changes` job path-filters every downstream job, so a push only runs
@@ -39,6 +48,9 @@ on:
     # offset from audit.yml's daily 05:00 run so the two never contend.
     - cron: '30 5 * * 1'
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -61,9 +73,9 @@ jobs:
     steps:
       # Checkout is required for diffing on push events; pull_request
       # events use the GitHub API and don't need it, but it's ~5 s.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
@@ -116,13 +128,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@v6
+      # pnpm version: read from package.json's `packageManager` once a stack
+      # has one. Passing `version:` as well makes pnpm/action-setup fail with
+      # "Multiple versions of pnpm specified" (#7), so it is passed only
+      # while there is no `packageManager` field (a fresh scaffold).
+      - name: pnpm version
+        id: pnpm
+        run: |
+          if [ -f package.json ] && jq -e '.packageManager // empty' package.json >/dev/null; then
+            echo "version=" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=10" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 10
+          version: ${{ steps.pnpm.outputs.version }}
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -198,14 +223,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Language-specific test steps go here. Examples (uncomment as appropriate):
       #
       # --- Rust ---
-      # - uses: dtolnay/rust-toolchain@stable
+      # - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       #   with: { components: 'rustfmt, clippy' }
-      # - uses: Swatinem/rust-cache@v2
+      # - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # - run: cargo fmt --all -- --check
       # - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       # - run: cargo test --workspace
@@ -214,7 +239,7 @@ jobs:
       # Order matters: lint, format, types, then tests. Never pass --fix
       # or run `ruff format` without --check in CI — a job that mutates
       # the tree hides the failure it should report.
-      # - uses: astral-sh/setup-uv@v9
+      # - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       #   with: { enable-cache: true }
       # - run: uv python install
       # - run: uv sync --locked --all-groups
@@ -224,9 +249,10 @@ jobs:
       # - run: uv run pytest
       #
       # --- Node (pnpm) ---
-      # - uses: pnpm/action-setup@v6
-      #   with: { version: 10 }
-      # - uses: actions/setup-node@v6
+      # No `version:` for pnpm: it reads `packageManager` from package.json
+      # (passing both fails the job — #7).
+      # - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       #   with: { node-version: 22, cache: pnpm }
       #   # NOTE: only enable `cache: pnpm` in jobs that actually run
       #   # `pnpm install` — otherwise the post-job cache step fails on
@@ -235,9 +261,17 @@ jobs:
       # - run: pnpm test
       #
       # --- Go ---
-      # - uses: actions/setup-go@v5
+      # - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       #   with: { go-version: 'stable' }
       # - run: go test ./...
+      #
+      # --- Coverage floor (every repo has one; standards v1) ---
+      # Fail the job below the floor recorded in plinth/. Pick the line
+      # for your stack; set the floor from the current figure, and only
+      # ever raise it.
+      # - run: cargo llvm-cov --workspace --fail-under-lines 90
+      # - run: uv run pytest --cov --cov-fail-under=90
+      # - run: pnpm vitest run --coverage   # thresholds in vitest.config.ts
       - name: placeholder
         run: echo "Add language-specific test steps — see comments above. This job currently passes trivially."
 
@@ -262,12 +296,14 @@ jobs:
     if: ${{ always() }}
     steps:
       - name: Verify all required jobs passed or were skipped
+        env:
+          NEEDS: ${{ toJson(needs) }}
         run: |
           # The `needs` context is a JSON object of {job: {result, outputs}}.
           # Path-filtered jobs legitimately report `skipped`; that passes
           # the gate. `failure` and `cancelled` fail it.
-          echo '${{ toJson(needs) }}' | jq -e 'to_entries | all(.value.result == "success" or .value.result == "skipped")' \
+          echo "$NEEDS" | jq -e 'to_entries | all(.value.result == "success" or .value.result == "skipped")' \
             || (echo "One or more required jobs failed:" \
-                && echo '${{ toJson(needs) }}' | jq 'to_entries | map({job: .key, result: .value.result})' \
+                && echo "$NEEDS" | jq 'to_entries | map({job: .key, result: .value.result})' \
                 && exit 1)
           echo "All required checks passed."
