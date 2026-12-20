@@ -6,6 +6,13 @@ name: Release Please
 #
 # Two-tier repos: this runs on `main` only — `develop` → `main` merges
 # are what drive releases. Trunk-only repos: same, just on `main`.
+#
+# Setup: create a fine-grained PAT scoped to this repo (Contents + Pull
+# requests: read/write) and store it as the RELEASE_PLEASE_TOKEN secret. A
+# PR opened with the default GITHUB_TOKEN never triggers other workflows
+# (GitHub's anti-recursion rule), so without it the release PR gets no CI
+# run and branch protection blocks its merge until someone closes and
+# reopens it. Everything else works without the secret.
 
 on:
   push:
@@ -16,14 +23,179 @@ permissions:
   contents: write
   pull-requests: write
 
+# Serialize runs: queue rather than cancel, because every push to main
+# must get its release-PR update.
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
     steps:
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        id: release
         with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
           # Config + manifest live alongside this workflow.
           # Edit .github/release-please-config.json to change the release type
           # (default: "simple" — no language-specific packaging step).
           config-file: .github/release-please-config.json
           manifest-file: .github/.release-please-manifest.json
+
+      # --- Guard: every version the manifest records must be tagged --------
+      #
+      # release-please can merge a release PR, report success and create no
+      # tag. Seen in morphatic/swephrs#65: its `github-release` phase rebuilds
+      # what to release by parsing the release PR's body, the body had been
+      # hand-edited into the multi-package `<details><summary>name: X.Y.Z`
+      # form, no package answered to that component, and the phase did
+      # nothing and exited 0. Nothing reported it; the release was cut by
+      # hand days later.
+      #
+      # The guard checks the end state, not that one cause: a release PR
+      # bumps .release-please-manifest.json in its own diff, so "the
+      # manifest at this commit records X, and tag X does not exist" is
+      # exactly what any silent no-op leaves behind. `contents` and
+      # `git/ref` are strongly consistent, unlike the search index behind
+      # `gh pr list --label`, which lags and once failed a release that
+      # had in fact completed (morphatic/swephrs#86).
+      #
+      # `0.0.0` is skipped: it is the manifest's starting value before the
+      # first release, so it never has a tag. A first release that silently
+      # no-ops is still caught, because its manifest then says e.g. 0.1.0.
+      #
+      # This job has no checkout, so everything goes through the API, with
+      # the repository named explicitly. Values reach the script only
+      # through `env:`.
+      - name: Verify every manifest version is tagged
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          REPO: ${{ github.repository }}
+          TAG_NAME: ${{ steps.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+
+          tag_exists() {
+            gh api "repos/${REPO}/git/ref/tags/$1" >/dev/null 2>&1
+          }
+
+          # 1. If this run reports that it cut a release, that tag must exist.
+          if [ -n "${TAG_NAME:-}" ]; then
+            if tag_exists "$TAG_NAME"; then
+              echo "Verified tag ${TAG_NAME} exists."
+            else
+              echo "::error::release-please reported it created ${TAG_NAME}, but that tag does not exist."
+              exit 1
+            fi
+          fi
+
+          # 2. Every version recorded in the manifest at this commit must be
+          #    tagged. This is the check that catches a silent no-op: then
+          #    step 1 is skipped, because no release was created.
+          raw() {
+            gh api "repos/${REPO}/contents/$1?ref=${GITHUB_SHA}" \
+              -H "Accept: application/vnd.github.raw"
+          }
+          if ! manifest=$(raw .github/.release-please-manifest.json) \
+            || ! config=$(raw .github/release-please-config.json); then
+            echo "::error::Could not read .github/.release-please-manifest.json or release-please-config.json at ${GITHUB_SHA}."
+            exit 1
+          fi
+
+          with_component=$(jq -rn --argjson c "$config" '$c["include-component-in-tag"] // false')
+          v=$(jq -rn --argjson c "$config" 'if ($c["include-v-in-tag"] // true) then "v" else "" end')
+
+          # One line per released package: <path> <version> <component or ->.
+          # tr -d '\r' keeps this correct under jq builds that emit CRLF.
+          entries=$(jq -rn --argjson m "$manifest" --argjson c "$config" '
+            $m | to_entries[] | select(.value != "0.0.0")
+            | (($c.packages[.key] // {}) as $p | ($p.component // $p["package-name"] // "-")) as $comp
+            | "\(.key) \(.value) \($comp)"' | tr -d '\r')
+
+          if [ -z "$entries" ]; then
+            echo "No released versions in the manifest yet (all 0.0.0); nothing to verify."
+            exit 0
+          fi
+
+          all_tags=""
+          missing=0
+          while read -r path version comp; do
+            if [ "$with_component" != "true" ]; then
+              expected="${v}${version}"
+            else
+              # Tags are `<component>-v<version>`. release-please takes the
+              # component from the config, else from the package itself; for
+              # node packages that is the package.json name without its npm
+              # scope (@scope/armilla-core -> armilla-core).
+              if [ "$comp" = "-" ]; then
+                name=$(raw "${path}/package.json" 2>/dev/null | jq -r '.name // empty' 2>/dev/null | tr -d '\r' || true)
+                if [ -n "$name" ]; then
+                  comp=$(printf '%s' "$name" | sed -e 's#^@[^/]*/##')
+                fi
+              fi
+              if [ "$comp" != "-" ]; then
+                expected="${comp}-${v}${version}"
+              else
+                # Component unknown (e.g. a Cargo or Python package): accept
+                # any tag ending in -v<version>. Weaker, but still catches a
+                # version that was never released at all.
+                [ -n "$all_tags" ] || all_tags=$(gh api --paginate "repos/${REPO}/git/matching-refs/tags/" --jq '.[].ref' | tr -d '\r')
+                if printf '%s\n' "$all_tags" | grep -Eq -- "-${v}${version//./\\.}\$"; then
+                  echo "Verified ${path} ${version} is tagged (matched by version suffix)."
+                else
+                  echo "::error::${path} records ${version}, but no tag ends in -${v}${version}."
+                  missing=1
+                fi
+                continue
+              fi
+            fi
+            if tag_exists "$expected"; then
+              echo "Verified ${expected} is tagged."
+            else
+              echo "::error::${path} records ${version}, but tag ${expected} does not exist."
+              missing=1
+            fi
+          done <<< "$entries"
+
+          if [ "$missing" -ne 0 ]; then
+            echo ""
+            echo "A release PR bumped .release-please-manifest.json, but release-please"
+            echo "created no release for it and exited 0."
+            echo ""
+            echo "If this commit merged a release PR, the likeliest cause is a release"
+            echo "PR body edited into a shape release-please could not parse. In a"
+            echo "single-package repo the body must stay in the plain generated form,"
+            echo "with no '<details><summary>name: X.Y.Z</summary>' wrapper. To recover:"
+            echo "restore the body to the generated form, then re-run this workflow"
+            echo "(or push an empty commit to main)."
+            exit 1
+          fi
+
+  # --- Publishing (optional) -----------------------------------------------
+  # Add a publish job here when the project ships a package. Standards v1
+  # rules for publish jobs: no caches (a poisoned cache must not reach a
+  # release), a pinned npm version, OIDC trusted publishing rather than a
+  # stored token, and an approval environment in front of the release.
+  # Sketch for npm:
+  #
+  # publish:
+  #   needs: release-please
+  #   if: needs.release-please.outputs.release_created == 'true'
+  #   runs-on: ubuntu-latest
+  #   environment: release          # required reviewer: Morgan
+  #   permissions:
+  #     contents: read
+  #     id-token: write             # OIDC trusted publishing
+  #   steps:
+  #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  #     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+  #     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+  #       with: { node-version: 22, registry-url: 'https://registry.npmjs.org' }
+  #       # deliberately no `cache:`
+  #     - run: pnpm install --frozen-lockfile
+  #     - run: npm install -g npm@11.21.3   # pinned; bump deliberately
+  #     - run: npm publish --provenance --access public
