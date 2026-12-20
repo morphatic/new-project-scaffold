@@ -8,7 +8,7 @@ refuses it. Run after changing either script:
 
     python3 tools/check_lefthook_gates.py
 """
-# cspell:ignore untick muls backticked
+# cspell:ignore untick muls backticked pytestmark vitest addopts naddopts regen
 from __future__ import annotations
 
 import subprocess

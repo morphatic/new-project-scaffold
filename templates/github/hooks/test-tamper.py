@@ -38,7 +38,7 @@ Usage:
 This replaces the Claude-only `tdd-guard` hook with a git-level check that
 binds every agent and human, and extends it to cases 2-4.
 """
-# cspell:ignore xtest ulps rtol allclose adoc morphatic
+# cspell:ignore xtest ulps rtol allclose adoc morphatic pytestmark vitest vite addopts norecursedirs testpaths bautotests ARCSEC
 from __future__ import annotations
 
 import re
