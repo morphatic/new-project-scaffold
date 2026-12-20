@@ -16,14 +16,14 @@ Run it from a thread opened in this repo. Next reviews: 2027-03, 2027-06, 2027-0
 
 - [ ] Template and standards changes, each with its reason and source.
 - [ ] Refresh the pins: `python3 tools/pin_actions.py templates/github/workflows/*.yml user/commands/*.md`.
-- [ ] Bump `templates/plinth/STANDARDS_VERSION` (major: a rule changes meaning; minor: a rule is added; patch: wording, pins, versions) and the marker comment at the top of `templates/AGENTS.md`.
+- [ ] Bump `templates/plinth/STANDARDS_VERSION` (major: a rule changes meaning or is removed; minor: a rule is added; patch: wording, pins, versions) and the marker comment at the top of `templates/AGENTS.md`.
 - [ ] Smoke-test a real scaffold (see `CLAUDE.md`) and run `actionlint` on its workflows (`uvx --from actionlint-py actionlint`).
 - [ ] PR description: what changed, why, which repos need the sync, and anything that needs a manual port beyond the sync.
 
 ## 3. After Morgan approves and merges
 
 - [ ] `bash install.sh` for any `user/` change.
-- [ ] The weekday digest flags repos whose `plinth/STANDARDS_VERSION` is behind and opens sync PRs; check that it did.
+- [ ] The weekday digest flags repos whose `plinth/STANDARDS_VERSION` is behind and files a sync issue in each (it never changes a repo itself). The sync PR is opened from a thread in that repo, per AGENTS.md § Cross-repo work.
 - [ ] Note the review's date and outcome below.
 
 ## Log

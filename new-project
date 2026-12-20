@@ -179,7 +179,16 @@ cp "$TEMPLATES_DIR/gitmessage"   "$TARGET_DIR/.gitmessage"
 
 # The shared working contract (AGENTS.md is what Codex reads; CLAUDE.md
 # imports it) and the standards bookkeeping in plinth/.
-cp "$TEMPLATES_DIR/AGENTS.md"                    "$TARGET_DIR/AGENTS.md"
+# --force into a project that already has an AGENTS.md: keep it, and say so —
+# it may hold rules that must be merged into the shared contract by hand.
+if [[ -e "$TARGET_DIR/AGENTS.md" ]]; then
+  cp "$TEMPLATES_DIR/AGENTS.md" "$TARGET_DIR/AGENTS.standards.md"
+  echo "  ⚠ AGENTS.md already exists and was kept. The shared contract was written to"
+  echo "     AGENTS.standards.md: merge it into AGENTS.md (project rules go to"
+  echo "     plinth/deviations.md), then delete AGENTS.standards.md."
+else
+  cp "$TEMPLATES_DIR/AGENTS.md" "$TARGET_DIR/AGENTS.md"
+fi
 cp "$TEMPLATES_DIR/plinth/STANDARDS_VERSION"     "$TARGET_DIR/plinth/STANDARDS_VERSION"
 cp "$TEMPLATES_DIR/plinth/deviations.md"         "$TARGET_DIR/plinth/deviations.md"
 cp "$TEMPLATES_DIR/plinth/test-audit-log.md"     "$TARGET_DIR/plinth/test-audit-log.md"
@@ -225,6 +234,7 @@ Branching model: $BRANCH_MODEL_DESC
 
 - Protected branches: $PROTECTED_BRANCHES (lefthook blocks commits and pushes from them; branch protection blocks them on GitHub).
 - Open PRs against \`$DEFAULT_TARGET\`: \`gh pr create --base $DEFAULT_TARGET --fill\`.
+- Commit message format: see \`.gitmessage\` (Conventional Commits, enforced by the commit-msg hook).
 - The first time the repo is pushed to GitHub, run \`bash .github/setup-github.sh$SETUP_FLAG\` to apply branch protection, squash-only merges, labels and default-branch settings.
 
 ## Testing in this repo
@@ -278,8 +288,8 @@ Scaffolded via new-project. Includes plinth/ with empty NLSpec tier
 templates, features/ Gherkin scaffold, baseline config (.editorconfig,
 cspell, markdownlint, .gitignore, .gitmessage), .claude/ with minimal
 allow-list and slash command stubs, .github/ CI workflow + PR template
-+ setup script, lefthook.yml, and CLAUDE.md with TDD discipline rules
-pointing into plinth/."
++ setup script, lefthook.yml, AGENTS.md (the shared working contract),
+and a project-specific CLAUDE.md that imports it."
 
   if command -v lefthook >/dev/null 2>&1; then
     lefthook install >/dev/null 2>&1 || true

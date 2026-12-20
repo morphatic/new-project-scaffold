@@ -64,7 +64,7 @@ new-project --force                 # allow scaffolding into a non-empty folder
 
 What you get:
 
-- `plinth/` — agent-facing context (specs, research, planning). See `plinth/README.md`. This repo's own `plinth/planning/quarterly-standards-review.md` is the checklist for the quarterly standards review.
+- `plinth/` — agent-facing context (specs, research, planning). See `plinth/README.md`.
 - `plinth/specs/<slug>.nlspec.{index,md,rationale.md}` — empty tiered NLSpec templates.
 - `plinth/planning/bootstrap-language.md` — stub checklist to run once a stack is chosen.
 - `features/README.md` + `features/example.feature` — Gherkin/BDD scaffold. The `/bootstrap-<lang>` commands wire up the matching runner based on whether the project has a UI: `cucumber-rs` (Rust), `pytest-bdd` (Python), `@cucumber/cucumber` (plain TS CLI/lib), `playwright-bdd` (Next.js, Tauri — real browser against the frontend; Tauri mocks IPC). Unit tests run via `pnpm test` / `cargo test` / `uv run pytest`; E2E suites run via `pnpm test:e2e`.
@@ -200,6 +200,12 @@ The global hooks and user-level slash commands already apply. To opt into the li
 2. Copy `templates/config/.markdownlint.json` and `templates/config/.markdownlintignore` to the project root to enable markdownlint. Without the ignore file, markdownlint fails on `CHANGELOG.md` the first time release-please writes one.
 3. (Optional) Copy `templates/claude/settings.json` to `.claude/settings.json` for baseline permissions.
 
+To adopt the standards v1 contract (the manual port for an existing repo):
+
+1. Copy `templates/AGENTS.md` to the repo root. If the repo already has an `AGENTS.md`, merge: shared rules come from the template, and anything project-specific moves to `plinth/deviations.md`.
+2. Make `CLAUDE.md` start with `@AGENTS.md` (after the title and one-line description) and cut it down to project specifics: what the project is, branching model and PR target, test command, coverage floor, current state. Rules that duplicate `AGENTS.md` go.
+3. Copy `templates/plinth/deviations.md`, `STANDARDS_VERSION` and `test-audit-log.md` into `plinth/`, and record any existing project-specific rules as deviations.
+
 To opt into the git workflow bundle:
 
 1. Copy `templates/lefthook.yml`, `templates/gitmessage` → `.gitmessage`, and `templates/github/` → `.github/` into the project.
@@ -234,7 +240,8 @@ The gitignore-autoupdate and tdd-guard hooks need no per-project setup — they 
   templates/                   # what the scaffold copies
     config/                    # .editorconfig, .gitignore, cspell.json, .markdownlint.json, .markdownlintignore
     claude/                    # settings.json + commands/spec-*.md
-    plinth/                    # bootstrap-language.md
+    AGENTS.md                  # the shared working contract (standards v1), copied to every project root
+    plinth/                    # bootstrap-language.md, deviations.md, STANDARDS_VERSION, test-audit-log.md
     features/                  # Gherkin scaffold — README.md + example.feature
     nlspec/                    # tiered NLSpec templates
     coding-standards/          # binding standards docs copied by /bootstrap-<lang> commands

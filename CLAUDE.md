@@ -10,7 +10,7 @@ This is a meta-repo: most files here are **templates consumed by other projects*
 
 ## Working in this project
 
-- **`plinth/`** holds agent-facing context: the original design checklist (`plinth/planning/new-project-checklist.md`) and rationale research. Load from here for background on why the scaffold works the way it does.
+- **`plinth/`** holds agent-facing context: the original design checklist (`plinth/planning/new-project-checklist.md`), rationale research, and the quarterly standards-review checklist (`plinth/planning/quarterly-standards-review.md`). Load from here for background on why the scaffold works the way it does.
 - `README.md` is the user-facing documentation for the whole system. Keep it in sync with any behavioral change to the script, templates, hooks, or commands.
 - Template changes only affect **future** scaffolded projects. If a change should also land in existing projects (e.g. heliotrek), say so explicitly in the PR description — it's a manual port.
 

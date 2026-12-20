@@ -6,7 +6,7 @@ Decisions about weak, redundant or obsolete tests in this repo (standards v1, `A
 
 - **When you touch a module,** flag weak tests in it: tests that fail the "meaningful test" bar in `AGENTS.md` (named for a behavior, independent expected value, seen failing, real assertions, public seam, boundary-only mocks, new information, reviewed snapshots).
 - **Twice a year,** sweep the whole suite.
-- **To remove or rewrite a test,** bring evidence:
+- **To remove a test,** bring evidence:
   - the same surviving mutants and the same coverage with and without it (`cargo mutants --in-diff` / Stryker incremental, plus the coverage report), **or**
   - the named test it duplicates.
 - **Morgan approves each removal.** Removals land in a dedicated `test:` PR, never mixed with feature work.
