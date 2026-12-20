@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+#
+# check_standards_sync.sh — scenario checks for tools/standards_sync.py.
+#
+# Scaffolds a throwaway project with this checkout's new-project, then walks
+# the sync lifecycle: first sync keeps a project's own files, mark-synced
+# refuses until merged, drift is restored, exec bits reach git, customized
+# review files are not drift, sync-skip parsing, cspell word merge, refusal
+# when the project is newer, and non-repo handling.
+#
+#   bash tools/check_standards_sync.sh
+#
+# Needs the standards v1 templates (AGENTS.md, plinth/STANDARDS_VERSION).
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="$(mktemp -d)"
+set -- "$ROOT" "$WORK"
+set -u
+WT="$1"; WORK="$2"
+rm -rf "$WORK"; mkdir -p "$WORK"; cd "$WORK"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+unset PYTHONUTF8
+S() { python3 "$WT/tools/standards_sync.py" "$@"; }
+FAILS=0
+ok() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1 (got $2, want $3)"; FAILS=$((FAILS+1)); fi; }
+
+mkdir p && cd p
+bash "$WT/new-project" --desc s --without-staging >/dev/null 2>&1
+echo "# mine: project rules" > AGENTS.md; rm -f plinth/STANDARDS_VERSION  # simulate a pre-standards repo
+git add -A && git commit -qm "chore: own agents" --no-verify
+
+S check . >/dev/null; ok "fresh project is behind (no version)" $? 1
+S check --json . >/dev/null; ok "--json before path parses" $? 1
+out=$(S apply . 2>&1); rc=$?
+ok "first apply succeeds" $rc 0
+ok "own AGENTS.md kept" "$(head -1 AGENTS.md)" "# mine: project rules"
+[[ -f AGENTS.standards.md ]]; ok "AGENTS.standards.md written" $? 0
+grep -q "FIRST SYNC" <<<"$out"; ok "first-sync notice printed" $? 0
+S mark-synced . >/dev/null 2>&1; ok "mark-synced refuses with .standards pending" $? 2
+mv AGENTS.standards.md AGENTS.md
+S mark-synced . >/dev/null 2>&1; ok "mark-synced after merge" $? 0
+S check . >/dev/null; ok "check is current after mark-synced" $? 0
+[[ -f plinth/standards.lock ]]; ok "lock written" $? 0
+
+echo "# drift" >> .github/hooks/conventional-commits.sh
+S check . >/dev/null; ok "drifted hook -> behind" $? 1
+S apply . >/dev/null 2>&1
+ok "hook restored on later sync" "$(tail -1 .github/hooks/conventional-commits.sh | grep -c drift)" 0
+mode=$(git ls-files -s .github/hooks/conventional-commits.sh | cut -c1-6)
+ok "hook recorded executable in git" "$mode" "100755"
+
+echo "  # local customization" >> lefthook.yml
+S check . >/dev/null; ok "customized review file alone is NOT behind" $? 0
+
+printf '\nsync-skip: `.github/PULL_REQUEST_TEMPLATE.md`,\nsync-skip: nope.txt\n' >> plinth/deviations.md
+echo "x" >> .github/PULL_REQUEST_TEMPLATE.md
+out=$(S check . 2>&1)
+grep -q "skipped .*PULL_REQUEST_TEMPLATE" <<<"$out"; ok "sync-skip with backticks+comma honored" $? 0
+grep -q "nope.txt" <<<"$out"; ok "unknown sync-skip warned" $? 0
+
+python3 - <<'EOF'
+import json; p="cspell.json"; d=json.load(open(p)); d["words"]=[w for w in d["words"] if w.lower()!="worktree"]; json.dump(d,open(p,"w"),indent=2)
+EOF
+out=$(S apply . 2>&1); grep -q "merged   cspell.json" <<<"$out"; ok "cspell words merged" $? 0
+
+echo "9.0.0" > plinth/STANDARDS_VERSION
+S apply . >/dev/null 2>&1; ok "apply refuses when project is newer" $? 2
+
+cd .. && mkdir notrepo && S check notrepo >/dev/null 2>&1; ok "non-repo -> exit 2" $? 2
+
+cd / && rm -rf "$WORK"
+[[ $FAILS -eq 0 ]] && echo "OK: all scenarios" || { echo "FAIL: $FAILS scenario(s)"; exit 1; }
