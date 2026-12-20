@@ -2,7 +2,8 @@
 #
 # setup-github.sh — configure GitHub repo settings and branch protection.
 #
-# Run this ONCE, after `gh repo create` (or the first push that creates the remote).
+# Run after `gh repo create` (or the first push that creates the remote), and
+# again whenever the standards change: every step is idempotent.
 #
 # What it does:
 #   - Sets merge strategy: squash-only, auto-delete head branches, allow
@@ -10,8 +11,11 @@
 #     .github/workflows/dependabot-auto-merge.yml)
 #   - Creates the standard label set from .github/labels.json
 #   - Supply chain (standards v1, morphatic/new-project-scaffold#9):
-#       - Actions must be pinned to full commit SHAs (sha_pinning_required)
-#       - Default GITHUB_TOKEN is read-only; Actions can't approve PRs
+#       - Actions must be pinned to full commit SHAs (sha_pinning_required),
+#         but only once every workflow here already is; otherwise skipped
+#       - Default GITHUB_TOKEN is read-only (the "Actions can create and
+#         approve PRs" setting is left alone: release-please needs it when it
+#         runs on the default token)
 #       - A ruleset stops release tags (v*, *-v*) being deleted or moved
 #       - A `release` environment (publishing) and, for two-tier apps, a
 #         `production` environment (deploys), each requiring your approval
@@ -75,6 +79,11 @@ for arg in "$@"; do
   esac
 done
 
+if ! command -v jq >/dev/null 2>&1; then
+  echo "jq not found (needed to read .github/labels.json). Install it, then retry." >&2
+  exit 1
+fi
+
 if ! command -v gh >/dev/null 2>&1; then
   echo "gh CLI not found. Install from https://cli.github.com/ then retry." >&2
   exit 1
@@ -102,6 +111,7 @@ try() {
   local err
   if [[ $DRY_RUN -eq 1 ]]; then
     echo "  [dry-run] $what: $*"
+    [[ -n "${BODY:-}" ]] && echo "$BODY" | sed 's/^/      /'
     return 0
   fi
   if err=$("$@" 2>&1 >/dev/null); then
@@ -118,10 +128,17 @@ apply_labels() {
     echo "  ⚠ $file not found; labels skipped." >&2
     return 0
   fi
-  # --force makes re-runs idempotent (updates color/description if present).
-  local name color desc
+  # --force makes re-runs idempotent and standardizes color/description.
+  # Label names are case-insensitive on GitHub, so a variant spelling
+  # (morphemeris's `Not4AI`) is renamed to the standard one first.
+  local existing name color desc found
+  existing=$(gh label list --repo "$OWNER_REPO" --limit 200 --json name --jq '.[].name' 2>/dev/null | tr -d '\r' || true)
   while IFS=$'\t' read -r name color desc; do
     [[ -z "$name" ]] && continue
+    found=$(awk -v n="$name" 'tolower($0) == tolower(n) { print; exit }' <<<"$existing")
+    if [[ -n "$found" && "$found" != "$name" ]]; then
+      try "rename label $found -> $name" gh label edit "$found" --repo "$OWNER_REPO" --name "$name"
+    fi
     try "label $name" gh label create "$name" --repo "$OWNER_REPO" --color "$color" --description "$desc" --force
   done < <(jq -r '.[] | [.name, .color, .description] | @tsv' < "$file" | tr -d '\r')
 }
@@ -136,18 +153,35 @@ run gh repo edit "$OWNER_REPO" \
   --enable-squash-merge \
   --enable-merge-commit=false \
   --enable-rebase-merge=false \
-  --delete-branch-on-merge \
-  --enable-auto-merge
+  --delete-branch-on-merge
+try "allow auto-merge (Dependabot's green patch/minor PRs)" \
+  gh repo edit "$OWNER_REPO" --enable-auto-merge
 
 apply_labels
 
 echo "→ Supply chain: Actions settings ..."
-try "require actions pinned to full commit SHAs" \
-  gh api --method PUT "repos/$OWNER_REPO/actions/permissions" \
-    -F enabled=true -f allowed_actions=all -F sha_pinning_required=true
-try "default GITHUB_TOKEN read-only; Actions can't approve PRs" \
+# Enforcing SHA pins fails every workflow that still uses a tag (`@v4`), so
+# only switch it on once every `uses:` in this repo is a 40-char SHA (or a
+# local ./ action). Pin first: python3 ~/dev/new-project-scaffold/tools/pin_actions.py .github/workflows/*.yml
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+unpinned=$(grep -hE '^[[:space:]]*(-[[:space:]]+)?uses:' "$REPO_ROOT"/.github/workflows/*.y*ml 2>/dev/null \
+  | { grep -vE 'uses:[[:space:]]*(\./|docker://|[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$))' || true; } | wc -l | tr -d ' ')
+if [[ "$unpinned" == "0" ]]; then
+  try "require actions pinned to full commit SHAs" \
+    gh api --method PUT "repos/$OWNER_REPO/actions/permissions" \
+      -F enabled=true -f allowed_actions=all -F sha_pinning_required=true
+else
+  echo "  ⚠ SHA-pinning enforcement skipped: $unpinned \`uses:\` reference(s) in .github/workflows"
+  echo "     are not pinned to a commit SHA, and enforcing now would fail those workflows."
+  echo "     Pin them (tools/pin_actions.py in new-project-scaffold), push, then re-run this script."
+fi
+# Only the default token's scope changes. can_approve_pull_request_reviews is
+# deliberately not touched: it is the "Allow GitHub Actions to create and
+# approve pull requests" setting, which release-please needs whenever it runs
+# on the default token instead of RELEASE_PLEASE_TOKEN.
+try "default GITHUB_TOKEN read-only" \
   gh api --method PUT "repos/$OWNER_REPO/actions/permissions/workflow" \
-    -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
+    -f default_workflow_permissions=read
 
 echo "→ Supply chain: protect release tags ..."
 TAG_RULESET='{
@@ -161,20 +195,32 @@ TAG_RULESET='{
     { "type": "update", "parameters": { "update_allows_fetch_and_merge": false } }
   ]
 }'
-existing_ruleset=$(gh api "repos/$OWNER_REPO/rulesets" --jq '.[] | select(.name == "Protect release tags") | .id' 2>/dev/null | head -n1 || true)
-if [[ -n "$existing_ruleset" ]]; then
-  try "tag ruleset (updated)" gh api --method PUT "repos/$OWNER_REPO/rulesets/$existing_ruleset" --input - <<<"$TAG_RULESET"
+if rulesets_json=$(gh api "repos/$OWNER_REPO/rulesets" 2>/dev/null); then
+  existing_ruleset=$(jq -r '.[] | select(.name == "Protect release tags") | .id' <<<"$rulesets_json" | head -n1 | tr -d '\r')
+  if [[ -n "$existing_ruleset" ]]; then
+    BODY="$TAG_RULESET" try "tag ruleset (updated)" gh api --method PUT "repos/$OWNER_REPO/rulesets/$existing_ruleset" --input - <<<"$TAG_RULESET"
+  else
+    BODY="$TAG_RULESET" try "tag ruleset (created)" gh api --method POST "repos/$OWNER_REPO/rulesets" --input - <<<"$TAG_RULESET"
+  fi
 else
-  try "tag ruleset (created)" gh api --method POST "repos/$OWNER_REPO/rulesets" --input - <<<"$TAG_RULESET"
+  echo "  ⚠ tag ruleset: rulesets aren't available for this repo (plan or permissions); skipped." >&2
 fi
 
 echo "→ Supply chain: approval environments ..."
 REVIEWER_ID=$(gh api user --jq .id)
+existing_envs=$(gh api "repos/$OWNER_REPO/environments" --jq '.environments[].name' 2>/dev/null | tr -d '\r' || true)
 env_with_reviewer() {
-  try "environment '$1' (requires your approval)" \
-    gh api --method PUT "repos/$OWNER_REPO/environments/$1" --input - <<EOF
-{ "reviewers": [ { "type": "User", "id": $REVIEWER_ID } ], "prevent_self_review": false }
-EOF
+  # Environment names are case-insensitive. A same-named environment created
+  # by an integration (Vercel's "Production") is left alone.
+  local found
+  found=$(awk -v n="$1" 'tolower($0) == tolower(n) { print; exit }' <<<"$existing_envs")
+  if [[ -n "$found" && "$found" != "$1" ]]; then
+    echo "  ⚠ environment '$1': '$found' already exists (likely created by an integration such as Vercel); left unchanged." >&2
+    return 0
+  fi
+  local body="{ \"reviewers\": [ { \"type\": \"User\", \"id\": $REVIEWER_ID } ], \"prevent_self_review\": false }"
+  BODY="$body" try "environment '$1' (requires your approval)" \
+    gh api --method PUT "repos/$OWNER_REPO/environments/$1" --input - <<<"$body"
 }
 env_with_reviewer release
 if [[ $TRUNK_ONLY -eq 0 ]]; then
@@ -185,11 +231,8 @@ echo "→ Free security features ..."
 try "Dependabot alerts" gh api --method PUT "repos/$OWNER_REPO/vulnerability-alerts"
 try "Dependabot security updates" gh api --method PUT "repos/$OWNER_REPO/automated-security-fixes"
 if [[ "$VISIBILITY" == "PUBLIC" ]]; then
-  try "secret scanning + push protection" gh api --method PATCH "repos/$OWNER_REPO" --input - <<'EOF'
-{ "security_and_analysis": {
-    "secret_scanning": { "status": "enabled" },
-    "secret_scanning_push_protection": { "status": "enabled" } } }
-EOF
+  SEC_BODY='{ "security_and_analysis": { "secret_scanning": { "status": "enabled" }, "secret_scanning_push_protection": { "status": "enabled" } } }'
+  BODY="$SEC_BODY" try "secret scanning + push protection" gh api --method PATCH "repos/$OWNER_REPO" --input - <<<"$SEC_BODY"
 else
   echo "  - secret scanning / push protection: skipped on a private repo (a paid"
   echo "    feature there). Check the cost before enabling it (standards v1)."
@@ -273,5 +316,7 @@ echo ""
 echo "Notes:"
 echo "  - 'CI (required check)' is the aggregate gate in .github/workflows/ci.yml."
 echo "    If you rename that job, update branch protection to match."
+echo "  - The 'Protect release tags' ruleset has no bypass list: to fix a bad tag, set"
+echo "    its enforcement to disabled in Settings -> Rules, fix the tag, then re-enable."
 echo "  - enforce_admins=true means YOU can't bypass these rules either."
 echo "    To disable temporarily: gh api -X DELETE repos/$OWNER_REPO/branches/<branch>/protection/enforce_admins"
