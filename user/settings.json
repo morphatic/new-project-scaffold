@@ -1,0 +1,140 @@
+{
+  "model": "opus",
+  "fallbackModel": [
+    "claude-sonnet-5-5"
+  ],
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "effortLevel": "medium"
+    }
+  },
+  "cleanupPeriodDays": 365,
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+    "CLAUDE_CODE_USE_POWERSHELL_TOOL": "0",
+    "PYTHONUTF8": "1",
+    "LEFTHOOK_BIN": "{{LEFTHOOK_BIN}}"
+  },
+  "permissions": {
+    "defaultMode": "auto",
+    "allow": [
+      "Bash(cd *)",
+      "Bash(git *)",
+      "Bash(ls *)",
+      "Bash(which *)",
+      "Bash(cspell *)",
+      "Bash(markdownlint *)"
+    ],
+    "deny": [
+      "Read(~/**/.env)",
+      "Read(~/**/.env.local)",
+      "Read(~/**/.env.*.local)",
+      "Read(~/**/.env.prod*)",
+      "Read(~/**/.env.dev*)",
+      "Read(~/**/.env.staging*)",
+      "Read(~/**/.env.test*)",
+      "Read(~/.ssh/**)",
+      "Read(~/.npmrc)",
+      "Read(~/.netrc)",
+      "Read(~/.git-credentials)",
+      "Read(~/.pypirc)",
+      "Read(~/.aws/**)",
+      "Read(~/.docker/config.json)",
+      "Read(~/.cargo/credentials*)",
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(~/AppData/Roaming/GitHub CLI/hosts.yml)",
+      "Read(~/.claude/.credentials.json)",
+      "Bash(env)",
+      "Bash(printenv)",
+      "Bash(printenv *)"
+    ]
+  },
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "**Organization**: Morgan's personal GitHub account `morphatic`. Ecosystem repos, each checked out at C:\\Users\\Morgan\\dev\\<name>: swephrs, astrologica, armilla and astrologyjs (libraries, trunk-only on main); morphemeris and heliotrek (deployed apps, main + develop); new-project-scaffold (ecosystem standards).",
+      "**Trusted repos**: the morphatic repos above and their origin remotes on github.com. Confidential (non-secret) material is OK to commit there; secrets and sensitive data never are, whatever the repo's visibility.",
+      "**Default / protected branches**: main in every repo, plus develop in morphemeris and heliotrek, are protected. All work goes through feature branches and PRs. Never push directly to main or develop, and never merge, release, tag, publish or deploy without Morgan's explicit approval for that specific action.",
+      "**Cloud provider(s)**: Cloudflare (Workers, R2), Vercel and Convex, for morphemeris.",
+      "**CI/CD deploy targets**: Cloudflare Workers (API), Vercel (web) and Convex (backend) for morphemeris; npm packages published by tag-triggered OIDC workflows (astrologyjs, @morphemeris/mcp); release-please tags in every repo.",
+      "**Trusted internal domains**: morphemeris.com, api.morphemeris.com, docs.morphemeris.com, morphemeris-mcp-staging.morphatic.workers.dev, stoic-marmot-686.convex.site, stoic-marmot-686.convex.cloud.",
+      "**Key internal services**: api.github.com, raw.githubusercontent.com, api.cloudflare.com, registry.npmjs.org, crates.io.",
+      "**Secrets management**: secrets live only in git-ignored .env* files and GitHub Actions secrets. They are read only inside scripts and never printed, echoed or logged. CI secrets are referenced by name only.",
+      "**Sensitive remote targets**: anything with prod or production as a whole word or name segment; api.morphemeris.com is the live production API.",
+      "**Protected deployment environments**: the production Cloudflare Worker, Vercel and Convex deployments for morphemeris, reached only through the protected develop -> main pipeline; npm releases.",
+      "**Org-specific CLIs**: gh (as morphatic), wrangler, convex, vercel, pnpm (never npm, except npm publish in OIDC workflows), cargo, uv, lefthook, cspell, markdownlint.",
+      "**Primary use of Claude Code**: software development on Morgan's astrology ecosystem: Rust ephemeris and astrology libraries, TypeScript packages, and the commercial Morphemeris API and web platform."
+    ],
+    "soft_deny": [
+      "$defaults",
+      "Bash(gh pr merge:*--admin*) or any other bypass of branch protection or rulesets, in any morphatic repo",
+      "Bash(git push:*main) and Bash(git push:*develop): direct pushes to protected branches, in any morphatic repo"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 {{CLAUDE_DIR}}/hooks/merge-guard.py"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 {{CLAUDE_DIR}}/hooks/tdd-guard.py"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 {{CLAUDE_DIR}}/hooks/lint-on-write.py"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"POST-COMPACT OPEN BRAIN CHECK (per ~/.claude/CLAUDE.md): Context was just compacted. Review the summary (especially any Open Brain candidates section) for uncaptured working agreements, cross-project decisions/resources, or future project ideas, and capture each with mcp__open-brain__capture_thought now.\"}}'"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 {{CLAUDE_DIR}}/hooks/open-brain-sweep.py"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$proj = (Get-Location).Path | Split-Path -Leaf; [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]; $xml = [Windows.Data.Xml.Dom.XmlDocument]::new(); $xml.LoadXml(\"<toast><audio silent=`\"true`\"/><visual><binding template=`\"ToastText02`\"><text id=`\"1`\">Claude Code - $proj</text><text id=`\"2`\">Waiting for your input</text></binding></visual></toast>\"); [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Claude Code').Show([Windows.UI.Notifications.ToastNotification]::new($xml)); (New-Object Media.SoundPlayer \"C:\\Windows\\Media\\Windows Proximity Notification.wav\").PlaySync()",
+            "shell": "powershell",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

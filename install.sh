@@ -3,15 +3,23 @@
 # install.sh — sync the user-level pieces of this repo into ~/.claude/.
 #
 # The versioned sources in user/ are the single source of truth for the
-# global Claude Code hooks and slash commands. Edit them HERE, then run
-# this script — never hand-edit the live copies in ~/.claude/.
+# user-level Claude Code environment. Edit them HERE, then run this script —
+# never hand-edit the live copies in ~/.claude/.
 #
 # What it does:
-#   - Copies user/hooks/*  -> ~/.claude/hooks/
-#   - Copies user/commands/* -> ~/.claude/commands/
-#   - Does NOT touch ~/.claude/settings.json (hook registration lives
-#     there; it changes rarely and is easy to clobber — see README
-#     "Global hooks" for the expected registration blocks).
+#   - Copies user/hooks/*     -> ~/.claude/hooks/
+#   - Copies user/commands/*  -> ~/.claude/commands/
+#   - Copies user/agents/*    -> ~/.claude/agents/
+#   - Copies user/CLAUDE.md   -> ~/.claude/CLAUDE.md (old copy backed up)
+#   - Merges user/settings.json into ~/.claude/settings.json: the keys it
+#     names are owned here and replaced; everything else Claude Code wrote
+#     (plugins, status line, UI choices) is kept. Backed up before writing.
+#   - Pins the user-scope MCP servers listed in user/mcp-servers.json,
+#     keeping each server's stored env/headers.
+#   - Deletes retired files listed in user/retired.txt.
+#
+# Restart Claude Code (or start a new thread) afterwards: settings, hooks and
+# agents are read at session start.
 #
 # Usage:  bash install.sh [--dry-run]
 
@@ -20,10 +28,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 DRY_RUN=0
+DRY_FLAG=()
 
 for arg in "$@"; do
   case "$arg" in
-    --dry-run) DRY_RUN=1 ;;
+    --dry-run) DRY_RUN=1; DRY_FLAG=(--dry-run) ;;
     -h|--help)
       sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
@@ -32,23 +41,35 @@ for arg in "$@"; do
   esac
 done
 
+PYTHON="$(command -v python3 || command -v python || true)"
+if [[ -z "$PYTHON" ]]; then
+  echo "install.sh: python3 is required" >&2
+  exit 1
+fi
+
+copy_file() {
+  local f="$1" dest="$2"
+  local base
+  base="$(basename "$dest")"
+  if [[ -f "$dest" ]] && cmp -s "$f" "$dest"; then
+    echo "  = $base (unchanged)"
+    return
+  fi
+  if [[ $DRY_RUN -eq 1 ]]; then
+    echo "  ~ $base (would copy)"
+  else
+    cp "$f" "$dest"
+    echo "  + $base"
+  fi
+}
+
 sync_dir() {
   local src="$1" dest="$2"
-  mkdir -p "$dest"
-  local f base
+  [[ $DRY_RUN -eq 1 ]] || mkdir -p "$dest"
+  local f
   for f in "$src"/*; do
     [[ -f "$f" ]] || continue
-    base="$(basename "$f")"
-    if [[ -f "$dest/$base" ]] && cmp -s "$f" "$dest/$base"; then
-      echo "  = $base (unchanged)"
-      continue
-    fi
-    if [[ $DRY_RUN -eq 1 ]]; then
-      echo "  ~ $base (would copy)"
-    else
-      cp "$f" "$dest/$base"
-      echo "  + $base"
-    fi
+    copy_file "$f" "$dest/$(basename "$f")"
   done
 }
 
@@ -58,7 +79,28 @@ sync_dir "$SCRIPT_DIR/user/hooks" "$CLAUDE_DIR/hooks"
 echo "Syncing commands -> $CLAUDE_DIR/commands/"
 sync_dir "$SCRIPT_DIR/user/commands" "$CLAUDE_DIR/commands"
 
+echo "Syncing agents -> $CLAUDE_DIR/agents/"
+sync_dir "$SCRIPT_DIR/user/agents" "$CLAUDE_DIR/agents"
+
+echo "Syncing CLAUDE.md -> $CLAUDE_DIR/CLAUDE.md"
+if [[ $DRY_RUN -eq 0 && -f "$CLAUDE_DIR/CLAUDE.md" ]] \
+  && ! cmp -s "$SCRIPT_DIR/user/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md"; then
+  cp "$CLAUDE_DIR/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md.bak-install-$(date +%Y%m%d-%H%M%S)"
+fi
+copy_file "$SCRIPT_DIR/user/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md"
+
+echo "Merging settings -> $CLAUDE_DIR/settings.json"
+"$PYTHON" "$SCRIPT_DIR/tools/install_user_env.py" settings "${DRY_FLAG[@]}"
+
+echo "Pinning MCP servers -> ~/.claude.json (via 'claude mcp')"
+"$PYTHON" "$SCRIPT_DIR/tools/install_user_env.py" mcp "${DRY_FLAG[@]}"
+
+echo "Removing retired files"
+"$PYTHON" "$SCRIPT_DIR/tools/install_user_env.py" retire "${DRY_FLAG[@]}"
+
 echo ""
-echo "Done. Reminder: hook registration lives in $CLAUDE_DIR/settings.json"
-echo "and is not managed by this script. If you added a NEW hook, register"
-echo "it there manually (see README, 'Global hooks')."
+if [[ $DRY_RUN -eq 1 ]]; then
+  echo "Dry run: nothing was changed."
+else
+  echo "Done. Start a new Claude Code thread to pick up settings, hooks and agents."
+fi
