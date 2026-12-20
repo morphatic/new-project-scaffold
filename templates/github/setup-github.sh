@@ -5,8 +5,21 @@
 # Run this ONCE, after `gh repo create` (or the first push that creates the remote).
 #
 # What it does:
-#   - Sets merge strategy: squash-only, auto-delete head branches
-#   - Creates the standard label set (priority:*, NOT4AI)
+#   - Sets merge strategy: squash-only, auto-delete head branches, allow
+#     auto-merge (Dependabot's green patch/minor PRs; see
+#     .github/workflows/dependabot-auto-merge.yml)
+#   - Creates the standard label set from .github/labels.json
+#   - Supply chain (standards v1, morphatic/new-project-scaffold#9):
+#       - Actions must be pinned to full commit SHAs (sha_pinning_required)
+#       - Default GITHUB_TOKEN is read-only; Actions can't approve PRs
+#       - A ruleset stops release tags (v*, *-v*) being deleted or moved
+#       - A `release` environment (publishing) and, for two-tier apps, a
+#         `production` environment (deploys), each requiring your approval
+#       - Free security features: Dependabot alerts and security updates
+#         everywhere; secret scanning + push protection on public repos.
+#         Paid features on private repos are NOT enabled: check the cost first.
+#   Each hardening step is best-effort: a step your plan doesn't support is
+#   reported and skipped, never fatal.
 #   - For two-tier repos: sets default branch to develop, protects main + develop
 #   - For trunk-only repos (--trunk-only): protects main only
 #   - Branch protection requires:
@@ -28,6 +41,10 @@
 # Usage:
 #   bash .github/setup-github.sh                # two-tier (default)
 #   bash .github/setup-github.sh --trunk-only   # main only
+#   bash .github/setup-github.sh --dry-run      # print what would change
+#   bash .github/setup-github.sh --labels-only  # just (re)apply the labels
+#
+# Safe to re-run: every step is idempotent.
 #
 # Platform notes:
 #   - On Git Bash / MSYS2 on Windows, leading slashes in `gh api` path
@@ -43,9 +60,13 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
 TRUNK_ONLY=0
+DRY_RUN=0
+LABELS_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --trunk-only) TRUNK_ONLY=1 ;;
+    --dry-run) DRY_RUN=1 ;;
+    --labels-only) LABELS_ONLY=1 ;;
     -h|--help)
       sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
@@ -60,30 +81,119 @@ if ! command -v gh >/dev/null 2>&1; then
 fi
 
 OWNER_REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
-echo "Configuring $OWNER_REPO ..."
+VISIBILITY=$(gh repo view --json visibility -q .visibility)
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+echo "Configuring $OWNER_REPO ($VISIBILITY)$([[ $DRY_RUN -eq 1 ]] && echo ' — DRY RUN, nothing changes') ..."
 echo ""
 
-echo "→ Setting merge strategy: squash-only, auto-delete head branches ..."
-gh repo edit "$OWNER_REPO" \
+# run: execute a mutating command, or print it under --dry-run.
+run() {
+  if [[ $DRY_RUN -eq 1 ]]; then
+    echo "  [dry-run] $*"
+    return 0
+  fi
+  "$@"
+}
+
+# try: a best-effort hardening step. Reports failure (e.g. a feature your
+# plan doesn't include) and carries on.
+try() {
+  local what="$1"; shift
+  local err
+  if [[ $DRY_RUN -eq 1 ]]; then
+    echo "  [dry-run] $what: $*"
+    return 0
+  fi
+  if err=$("$@" 2>&1 >/dev/null); then
+    echo "  ✓ $what"
+  else
+    echo "  ⚠ $what: not applied — $(echo "$err" | tail -n1)" >&2
+  fi
+}
+
+apply_labels() {
+  echo "→ Applying the standard labels (.github/labels.json) ..."
+  local file="$SCRIPT_DIR/labels.json"
+  if [[ ! -f "$file" ]]; then
+    echo "  ⚠ $file not found; labels skipped." >&2
+    return 0
+  fi
+  # --force makes re-runs idempotent (updates color/description if present).
+  local name color desc
+  while IFS=$'\t' read -r name color desc; do
+    [[ -z "$name" ]] && continue
+    try "label $name" gh label create "$name" --repo "$OWNER_REPO" --color "$color" --description "$desc" --force
+  done < <(jq -r '.[] | [.name, .color, .description] | @tsv' < "$file" | tr -d '\r')
+}
+
+if [[ $LABELS_ONLY -eq 1 ]]; then
+  apply_labels
+  exit 0
+fi
+
+echo "→ Setting merge strategy: squash-only, auto-delete head branches, allow auto-merge ..."
+run gh repo edit "$OWNER_REPO" \
   --enable-squash-merge \
   --enable-merge-commit=false \
   --enable-rebase-merge=false \
-  --delete-branch-on-merge
+  --delete-branch-on-merge \
+  --enable-auto-merge
 
-echo "→ Creating standard labels ..."
-# Priority labels for triage; NOT4AI marks issues that are off-limits to
-# AI agents (human-only judgment, creative direction, operator actions).
-# --force makes re-runs idempotent (updates color/description if present).
-create_label() {
-  gh label create "$1" --color "$2" --description "$3" --force >/dev/null \
-    && echo "  ✓ $1" \
-    || echo "  ⚠ could not create label: $1" >&2
+apply_labels
+
+echo "→ Supply chain: Actions settings ..."
+try "require actions pinned to full commit SHAs" \
+  gh api --method PUT "repos/$OWNER_REPO/actions/permissions" \
+    -F enabled=true -f allowed_actions=all -F sha_pinning_required=true
+try "default GITHUB_TOKEN read-only; Actions can't approve PRs" \
+  gh api --method PUT "repos/$OWNER_REPO/actions/permissions/workflow" \
+    -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
+
+echo "→ Supply chain: protect release tags ..."
+TAG_RULESET='{
+  "name": "Protect release tags",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/tags/v*", "refs/tags/*-v*"], "exclude": [] } },
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    { "type": "update", "parameters": { "update_allows_fetch_and_merge": false } }
+  ]
+}'
+existing_ruleset=$(gh api "repos/$OWNER_REPO/rulesets" --jq '.[] | select(.name == "Protect release tags") | .id' 2>/dev/null | head -n1 || true)
+if [[ -n "$existing_ruleset" ]]; then
+  try "tag ruleset (updated)" gh api --method PUT "repos/$OWNER_REPO/rulesets/$existing_ruleset" --input - <<<"$TAG_RULESET"
+else
+  try "tag ruleset (created)" gh api --method POST "repos/$OWNER_REPO/rulesets" --input - <<<"$TAG_RULESET"
+fi
+
+echo "→ Supply chain: approval environments ..."
+REVIEWER_ID=$(gh api user --jq .id)
+env_with_reviewer() {
+  try "environment '$1' (requires your approval)" \
+    gh api --method PUT "repos/$OWNER_REPO/environments/$1" --input - <<EOF
+{ "reviewers": [ { "type": "User", "id": $REVIEWER_ID } ], "prevent_self_review": false }
+EOF
 }
-create_label "priority:critical" "b60205" "Drop everything"
-create_label "priority:high"     "d93f0b" "Next up"
-create_label "priority:medium"   "fbca04" "Soon"
-create_label "priority:low"      "c2e0c6" "Eventually"
-create_label "NOT4AI"            "5319e7" "Human-only: do not assign to or pick up with an AI agent"
+env_with_reviewer release
+if [[ $TRUNK_ONLY -eq 0 ]]; then
+  env_with_reviewer production
+fi
+
+echo "→ Free security features ..."
+try "Dependabot alerts" gh api --method PUT "repos/$OWNER_REPO/vulnerability-alerts"
+try "Dependabot security updates" gh api --method PUT "repos/$OWNER_REPO/automated-security-fixes"
+if [[ "$VISIBILITY" == "PUBLIC" ]]; then
+  try "secret scanning + push protection" gh api --method PATCH "repos/$OWNER_REPO" --input - <<'EOF'
+{ "security_and_analysis": {
+    "secret_scanning": { "status": "enabled" },
+    "secret_scanning_push_protection": { "status": "enabled" } } }
+EOF
+else
+  echo "  - secret scanning / push protection: skipped on a private repo (a paid"
+  echo "    feature there). Check the cost before enabling it (standards v1)."
+fi
 
 # branch_exists: returns 0 if the named branch exists on the remote.
 branch_exists() {
@@ -102,6 +212,10 @@ protect_branch() {
     return 0
   fi
   echo "→ Protecting $branch ..."
+  if [[ $DRY_RUN -eq 1 ]]; then
+    echo "  [dry-run] PUT repos/$OWNER_REPO/branches/$branch/protection"
+    return 0
+  fi
   local stderr_file
   stderr_file=$(mktemp)
   if gh api --method PUT "repos/$OWNER_REPO/branches/$branch/protection" --input - >/dev/null 2>"$stderr_file" <<EOF
@@ -145,7 +259,7 @@ if [[ $TRUNK_ONLY -eq 1 ]]; then
 else
   if branch_exists develop; then
     echo "→ Setting default branch to develop ..."
-    gh repo edit "$OWNER_REPO" --default-branch develop
+    run gh repo edit "$OWNER_REPO" --default-branch develop
   else
     echo "  ⚠ 'develop' branch not yet on remote. Push it, then re-run to set it as default."
   fi
