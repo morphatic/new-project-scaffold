@@ -7,14 +7,22 @@ Replaces a PreCompact hook that never worked: PreCompact has no
 assistant. UserPromptSubmit can, and it fires while context is still
 intact.
 
-Emits the Open Brain sweep reminder (per ~/.claude/CLAUDE.md) on two
-triggers:
+Since standards v1 (morphatic/new-project-scaffold#9, #11) the primary
+sweep point is the task boundary: `/handoff` writes the handoff note, runs
+the Open Brain sweep and hands over to a fresh thread. Compaction is only
+the fallback. This hook covers the two cases where that ritual is skipped:
 
   1. The submitted prompt is `/compact` — a manual compaction is about
      to discard context, so sweep now. Deterministic.
-  2. Context has grown past OPENBRAIN_SWEEP_THRESHOLD tokens — an auto
-     compaction is plausible. Damped: re-fires only after another
+  2. Context has grown past OPENBRAIN_SWEEP_THRESHOLD tokens — a thread
+     this long has almost certainly crossed a task boundary without a
+     handoff, and an auto compaction is plausible. Sweeps and nudges
+     toward `/handoff`. Damped: re-fires only after another
      OPENBRAIN_SWEEP_STEP tokens of growth, tracked per session.
+
+The threshold no longer assumes a pinned 1M window (the old default was 50%
+of it). Claude Code now picks a per-model auto-compaction window, so the
+threshold is a fixed "this thread is long" marker rather than a fraction.
 
 Context fill is read from the last assistant message's `usage` in the
 transcript (input + cache_read + cache_creation), which already accounts
@@ -37,13 +45,13 @@ LOG_PATH = os.path.join(HOOKS_DIR, "openbrain-sweep.log")
 STATE_PATH = os.path.join(HOOKS_DIR, "openbrain-sweep-state.json")
 
 # Fire once context passes this many tokens, then again every STEP tokens.
-THRESHOLD = int(os.environ.get("OPENBRAIN_SWEEP_THRESHOLD", "500000"))
+THRESHOLD = int(os.environ.get("OPENBRAIN_SWEEP_THRESHOLD", "300000"))
 STEP = int(os.environ.get("OPENBRAIN_SWEEP_STEP", "150000"))
 
 # How much of the transcript tail to scan for the latest usage record.
 TAIL_BYTES = 2_000_000
 
-REMINDER = (
+COMPACT_REMINDER = (
     "OPEN BRAIN SWEEP (per ~/.claude/CLAUDE.md): context is at risk of being "
     "compacted away. Sweep the conversation for items not yet captured to Open "
     "Brain — (1) Claude Code working agreements with Morgan, (2) cross-project "
@@ -52,6 +60,13 @@ REMINDER = (
     "already underway, also preserve them in the summary under a heading "
     "'Open Brain candidates'. If there are none, state that explicitly and "
     "move on."
+)
+
+LONG_THREAD_REMINDER = (
+    COMPACT_REMINDER
+    + " This thread is long enough that it has probably crossed a task "
+    "boundary. Once the current step is done, suggest that Morgan run "
+    "/handoff (handoff note + sweep) and continue in a fresh thread."
 )
 
 
@@ -116,14 +131,14 @@ def write_state(state: dict) -> None:
         pass
 
 
-def emit(reason: str) -> None:
+def emit(reason: str, reminder: str) -> None:
     log(f"fired ({reason})")
     print(
         json.dumps(
             {
                 "hookSpecificOutput": {
                     "hookEventName": "UserPromptSubmit",
-                    "additionalContext": REMINDER,
+                    "additionalContext": reminder,
                 }
             }
         )
@@ -143,7 +158,7 @@ def main() -> None:
     # Trigger 1 — manual compaction.
     if prompt.split(" ")[0].lower() in ("/compact", "compact"):
         log(f"session={session_id} saw manual compact prompt")
-        emit("manual /compact")
+        emit("manual /compact", COMPACT_REMINDER)
 
     # Trigger 2 — context approaching an auto compaction.
     transcript_path = payload.get("transcript_path")
@@ -164,7 +179,7 @@ def main() -> None:
     if len(state) > 50:
         state = dict(list(state.items())[-50:])
     write_state(state)
-    emit(f"context {used} tokens >= {THRESHOLD}")
+    emit(f"context {used} tokens >= {THRESHOLD}", LONG_THREAD_REMINDER)
 
 
 if __name__ == "__main__":
