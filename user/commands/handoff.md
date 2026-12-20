@@ -23,7 +23,10 @@ Rewrite the section so it is **current**, not appended to — stale state sectio
 - **Next** — the next concrete step, and anything blocked (and on what).
 - **Open questions** — decisions only Morgan can make.
 
-The note is a docs-only change. Commit it on the current feature branch if there is one, so it rides along with code. Otherwise commit it locally and **do not push**: docs-only commits stay local until code joins them.
+The note is a docs-only change, and docs-only commits stay local until code joins them:
+
+- **On a feature branch:** commit it there, so it rides along with that branch's code. Don't push just for the note.
+- **On `main` or `develop`** (e.g. right after a merge): **don't commit.** Those branches refuse commits (lefthook's `no-commit-on-protected`). Leave the note uncommitted; `git switch -c <next-branch>` carries it into the next task's branch, where it gets committed with that work.
 
 ## 2. Sweep Open Brain
 

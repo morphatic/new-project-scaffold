@@ -22,7 +22,7 @@ Then start a new Claude Code thread: settings, hooks and agents are read at sess
 | `user/hooks/`, `user/commands/`, `user/agents/` | `~/.claude/{hooks,commands,agents}/` | copied |
 | `user/CLAUDE.md` | `~/.claude/CLAUDE.md` | copied; the old copy is backed up |
 | `user/settings.json` | `~/.claude/settings.json` | **merged**: each top-level key in the fragment is owned here and replaced (`env` is merged key by key); keys Claude Code writes itself (plugins, status line, UI) are kept. Backed up first. `{{CLAUDE_DIR}}` and `{{LEFTHOOK_BIN}}` are filled in for this machine. |
-| `user/mcp-servers.json` | `~/.claude.json` (user-scope MCP servers) | `command`/`args` pinned via `claude mcp add-json`; each server's stored `env`/headers are kept and never printed |
+| `user/mcp-servers.json` | `~/.claude.json` (user-scope MCP servers) | `command`/`args` pinned via `claude mcp add-json` on stdin; each server's stored `env`/headers are kept and never printed. `.claude.json` is backed up first, and a failed add is rolled back. Claude Code refuses this step inside its own sessions, so when an agent runs `install.sh` it is skipped with the command to run from your terminal. |
 | `user/retired.txt` | — | listed files are deleted from `~/.claude/` |
 
 The JSON half lives in `tools/install_user_env.py`.
@@ -125,7 +125,7 @@ Next:
 
 Versioned sources live in `user/hooks/` in this repo; `install.sh` copies them to `~/.claude/hooks/` and registers them through the managed `user/settings.json`. They apply to every project you open. To change a hook: edit `user/hooks/`, run its check, then `bash install.sh`.
 
-These hooks bind Claude Code only. Rules that must hold for every agent and human (protected branches, Conventional Commits) are also enforced by each project's lefthook hooks and CI.
+These hooks bind Claude Code only. For every agent and human, each scaffolded project's lefthook hooks enforce Conventional Commits and refuse commits on, and pushes from, a checked-out `main`/`develop`. They don't inspect push refspecs (`git push origin feat:main`); GitHub branch protection is the backstop for those.
 
 Retired in standards v1 (#11): **compound-approver** (its "safe" list approved `cd x && gh pr merge N`; auto mode does the job it was built for) and **gitignore-autoupdate** (never fired in a real repo; every scaffolded repo ships a complete `.gitignore`).
 
@@ -133,8 +133,12 @@ Retired in standards v1 (#11): **compound-approver** (its "safe" list approved `
 
 Makes Claude **ask** before it merges, releases, tags, publishes or deploys: the standing rule that each of those needs Morgan's explicit approval for that specific action, in every mode, including auto mode and unattended runs. It never blocks; it returns `permissionDecision: "ask"`, which sends the call to the permission prompt instead of the auto-mode classifier.
 
-- Guarded: `gh pr merge` (and the API equivalent), `gh release create|edit|delete|upload`, `npm|pnpm|yarn|cargo|uv publish`, `git push` of tags or with `--mirror`/`--all`, any push to `main`/`develop` (explicit refspec, or a bare push while one is checked out), and deploys (`wrangler deploy`, `vercel --prod`, `convex deploy`).
-- Loose on purpose: a phrase inside a quoted string (e.g. a commit message mentioning `gh pr merge`) prompts too. A false positive costs one prompt.
+- **Merges:** `gh pr … merge` (including `-R` forms), and `gh api` mutations of merges, refs or releases, plus GraphQL `mergePullRequest`.
+- **Releases and workflow runs:** `gh release create|edit|delete|upload`, `gh workflow run`, `gh run rerun`. A workflow may release or deploy, and the hook can't tell which.
+- **Publishes:** `npm|pnpm|yarn|bun|cargo|uv|poetry … publish` (flags allowed in between), `twine upload`.
+- **Deploys:** `wrangler … deploy`, `vercel --prod` / `--target production` / `promote`, `convex deploy`, and any package-manager script whose name contains deploy, release or publish (e.g. `pnpm deploy:worker`).
+- **Pushes:** of tags or anything version-shaped (`v1.2.3`, `core-v0.5.0`), `--mirror`/`--all`, and any push to `main`/`develop`: an explicit refspec, `HEAD`/`@`, or a bare push while one is checked out. The branch is resolved where the push runs: the payload's directory, the last `cd`, or `git -C`. Wrappers such as `bash -c`, `eval`, subshells, `time` and full paths to `git` are seen through. As a last resort, any `git … push` that mentions `main` or `develop` prompts.
+- Loose on purpose: a phrase inside a quoted string (e.g. a commit message mentioning `gh pr merge`) prompts too. A false positive costs one prompt; a false negative costs an unapproved release.
 - Checks: `python3 tools/check_merge_guard.py`.
 
 ### 2. open-brain-sweep (UserPromptSubmit)
