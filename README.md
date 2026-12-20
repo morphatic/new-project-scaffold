@@ -72,10 +72,11 @@ What you get:
 - `.claude/commands/spec-{quick,interview,audit}.md` — project-level slash commands.
 - `.editorconfig`, `.gitignore`, `cspell.json`, `.markdownlint.json`, `.markdownlintignore` — baseline configs. `cspell.json` is seeded with the project slug at scaffold time (coined names like `heliotrek` aren't dictionary words). Lint exclusions live in `cspell.json`'s `ignorePaths` and `.markdownlintignore` — not in `ci.yml` — so CI, local runs and the lint-on-write hook all agree. Both exclude generated output (`CHANGELOG.md`, `docs/api/`, `coverage/`); linting a release-please changelog is what blocks a project's first release.
 - `.gitmessage` — Conventional Commits reference (wired up via `commit.template`).
-- `lefthook.yml` — runs the three git hooks below.
-- `.github/hooks/no-commit-on-protected.sh` — pre-commit, blocks commits on `main`/`master`/`develop`.
-- `.github/hooks/conventional-commits.sh` — commit-msg, enforces `<type>[(<scope>)][!]: <desc>`.
-- `.github/hooks/no-push-to-protected.sh` — pre-push, blocks pushes from a protected branch.
+- `lefthook.yml` — the local gates from `AGENTS.md`. They bind every agent and human, not just Claude Code:
+  - **pre-commit:** `no-commit-on-protected.sh` (blocks commits on `main`/`master`/`develop`); `cspell`, `markdownlint`, `rustfmt`, `prettier` and `ruff` on staged files (each a no-op until its stack exists); `dod-evidence.py` (a ticked Definition-of-Done box must name its evidence — only the items the commit touches are checked).
+  - **commit-msg:** `conventional-commits.sh`; **`test-tamper.py`**, which refuses an added skip/focus marker, a deleted test, a changed tolerance or an edited fixture/snapshot unless the commit message explains it with a `Test-Change: <why>` trailer. Environment-gated tests (`runIf`, env-reading `skipIf`) are allowed. It replaces the Claude-only `tdd-guard` with a check Codex can't miss either.
+  - **pre-push:** `no-push-to-protected.sh`; `docs-only-push.sh` (holds back a push whose commits touch only Markdown / `plinth/`; override with `DOCS_ONLY_PUSH=1`); `run-tests.sh` (the project's suite, detected from `package.json` / `Cargo.toml` / `uv.lock`).
+  - Skip one command for one run with `LEFTHOOK_EXCLUDE=<name>` and say why in the PR. CI's `test-tamper` job re-runs that check over the whole PR, so `--no-verify` doesn't get round it.
 - `.github/workflows/ci.yml` — compute-budget CI (pattern ported from heliotrek): a `changes` path-filter job gates `test` and `audit` so pushes only run jobs whose inputs could have changed; `lint` always runs; a weekly full-matrix schedule + `workflow_dispatch` keep the filters honest; every job carries `timeout-minutes`; the `CI (required check)` aggregate accepts success-or-skipped via `jq`. Test job has commented per-language templates to uncomment.
 - `.github/workflows/audit.yml` — reusable dependency-advisory workflow: called from ci.yml when the dependency graph changes, plus a daily self-schedule so new CVEs surface even when no code is moving. Ecosystem steps activate automatically when a lockfile appears.
 - `.github/PULL_REQUEST_TEMPLATE.md` — What / Why / Testing / Spec impact / Checklist.
@@ -136,6 +137,8 @@ After Claude writes or edits a file, runs the relevant linters. Surfaces finding
 - Debug: `LINT_ON_WRITE_LOG=1` → `lint-on-write.log`.
 
 ### 4. tdd-guard (PreToolUse / Write | Edit)
+
+> Superseded by the scaffold's `test-tamper` git hook (commit-msg + CI), which binds every agent and also catches deleted tests, changed tolerances and edited fixtures. Retire this hook once every repo has synced the standards v1 lefthook config (#11).
 
 Blocks edits that introduce test-skip/disable patterns or empty out a test file. Addresses the "agent skips the failing test instead of fixing the source" failure mode.
 
@@ -199,7 +202,7 @@ The global hooks and user-level slash commands already apply. To opt into the li
 To opt into the git workflow bundle:
 
 1. Copy `templates/lefthook.yml`, `templates/gitmessage` → `.gitmessage`, and `templates/github/` → `.github/` into the project.
-2. `chmod +x .github/hooks/*.sh .github/setup-github.sh`.
+2. `chmod +x .github/hooks/*.sh .github/hooks/*.py .github/setup-github.sh`.
 3. `git config commit.template .gitmessage` and `lefthook install`.
 4. After first push: `bash .github/setup-github.sh` (add `--trunk-only` if no `develop` branch).
 

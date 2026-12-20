@@ -29,4 +29,5 @@ There is no test suite here (bash script + markdown/YAML templates). The equival
 
 - After changing the `new-project` script or templates, **smoke-test a real scaffold run** in a temp directory (`mkdir /tmp/scaffold-test && cd /tmp/scaffold-test && ~/dev/new-project-scaffold/new-project --desc test --without-staging`) and inspect the output before declaring done.
 - After changing anything in `user/hooks/`, re-run the relevant harness: `python3 tools/benchmark_hook.py` for compound-approver (needs the corpus — see note inside the file), `python3 tools/check_tdd_guard.py` for tdd-guard.
+- After changing the scaffold's git gates (`templates/github/hooks/test-tamper.py`, `dod-evidence.py`), run `python3 tools/check_lefthook_gates.py`. Before tightening `test-tamper`, measure its false-positive rate on real history (run it per commit with `--range <sha>^..<sha>` over the last ~60 commits of swephrs, armilla and astrologica); a gate that cries wolf gets bypassed.
 - Workflow YAML changes should be validated with `gh workflow view` after push, or at minimum a YAML parse.
