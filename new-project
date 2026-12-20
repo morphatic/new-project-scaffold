@@ -286,6 +286,10 @@ EOF
   # Initial commit before installing hooks so we don't trip the
   # no-commit-on-protected-branch guard on the scaffold commit itself.
   git add .
+  # Record the executable bit in git explicitly: on Windows (core.filemode
+  # false) chmod doesn't reach the index, and hooks committed as 100644 fail
+  # with "permission denied" on Linux/macOS clones and in CI.
+  git update-index --chmod=+x -- .github/hooks/* .github/setup-github.sh 2>/dev/null || true
   git commit --quiet -m "chore: initial project structure
 
 Scaffolded via new-project. Includes plinth/ with empty NLSpec tier
