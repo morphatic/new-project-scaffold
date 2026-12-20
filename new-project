@@ -180,7 +180,7 @@ cp "$TEMPLATES_DIR/gitmessage"   "$TARGET_DIR/.gitmessage"
 # .github/ (workflows, PR template, setup script, lefthook scripts).
 cp -r "$TEMPLATES_DIR/github" "$TARGET_DIR/.github"
 chmod +x "$TARGET_DIR/.github/setup-github.sh" 2>/dev/null || true
-chmod +x "$TARGET_DIR/.github/hooks/"*.sh 2>/dev/null || true
+chmod +x "$TARGET_DIR/.github/hooks/"*.sh "$TARGET_DIR/.github/hooks/"*.py 2>/dev/null || true
 
 # --- generate CLAUDE.md and plinth/README.md -----------------------------
 

@@ -189,6 +189,25 @@ jobs:
 
           echo "release-please config OK"
 
+  test-tamper:
+    # Same check as the lefthook commit-msg hook, over the PR's whole diff,
+    # so `--no-verify` or a machine without lefthook can't get round it.
+    # Refuses added skips, deleted tests, changed tolerances and edited
+    # fixtures unless a commit in the PR explains them with a
+    # `Test-Change: <why>` trailer.
+    name: test-tamper
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check the PR's test changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 .github/hooks/test-tamper.py --range "origin/${BASE_REF}...HEAD"
+
   test:
     name: test
     runs-on: ubuntu-latest
@@ -258,7 +277,7 @@ jobs:
     name: CI (required check)
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, lint, test, audit]
+    needs: [changes, lint, test-tamper, test, audit]
     if: ${{ always() }}
     steps:
       - name: Verify all required jobs passed or were skipped
