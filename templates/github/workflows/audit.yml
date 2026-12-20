@@ -43,8 +43,20 @@ jobs:
       # pnpm version comes from package.json's `packageManager`; passing
       # `version:` too fails the job (#7). A lockfile implies a stack, and
       # every bootstrap sets `packageManager`.
+      - name: pnpm version
+        id: pnpm
+        if: hashFiles('pnpm-lock.yaml') != ''
+        run: |
+          if [ -f package.json ] && jq -e '.packageManager // empty' package.json >/dev/null; then
+            echo "version=" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=10" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: hashFiles('pnpm-lock.yaml') != ''
+        with:
+          version: ${{ steps.pnpm.outputs.version }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: hashFiles('pnpm-lock.yaml') != ''
@@ -61,6 +73,8 @@ jobs:
       # --- Rust --------------------------------------------------------
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         if: hashFiles('Cargo.lock') != ''
+        with:
+          toolchain: stable
 
       # taiki-e/install-action ships precompiled binaries so cargo-audit
       # doesn't need a 3-min `cargo install` build on every run.
