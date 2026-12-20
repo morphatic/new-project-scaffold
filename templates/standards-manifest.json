@@ -1,0 +1,37 @@
+{
+  "$comment": "Files new-project-scaffold syncs into every project (standards v1). 'exact' files are copied verbatim by `tools/standards_sync.py --apply`; 'review' files are customized per project, so the tool only reports their diff for a person or agent to merge by hand. 'when' limits an entry to projects where that path exists. A project opts a file out with a line `sync-skip: <project path>` in plinth/deviations.md.",
+  "version_file": "plinth/STANDARDS_VERSION",
+  "files": [
+    { "template": "AGENTS.md", "project": "AGENTS.md", "mode": "exact" },
+    { "template": "plinth/deviations.md", "project": "plinth/deviations.md", "mode": "create" },
+    { "template": "plinth/test-audit-log.md", "project": "plinth/test-audit-log.md", "mode": "create" },
+
+    { "template": "coding-standards/coding-standards-rust.md", "project": "plinth/coding-standards-rust.md", "mode": "exact", "when": "plinth/coding-standards-rust.md" },
+    { "template": "coding-standards/coding-standards-typescript.md", "project": "plinth/coding-standards-typescript.md", "mode": "exact", "when": "plinth/coding-standards-typescript.md" },
+    { "template": "coding-standards/coding-standards-python.md", "project": "plinth/coding-standards-python.md", "mode": "exact", "when": "plinth/coding-standards-python.md" },
+    { "template": "coding-standards/coding-standards-python-data.md", "project": "plinth/coding-standards-python-data.md", "mode": "exact", "when": "plinth/coding-standards-python-data.md" },
+    { "template": "coding-standards/coding-standards-nextjs.md", "project": "plinth/coding-standards-nextjs.md", "mode": "exact", "when": "plinth/coding-standards-nextjs.md" },
+    { "template": "coding-standards/coding-standards-tauri.md", "project": "plinth/coding-standards-tauri.md", "mode": "exact", "when": "plinth/coding-standards-tauri.md" },
+
+    { "template": "github/hooks/no-commit-on-protected.sh", "project": ".github/hooks/no-commit-on-protected.sh", "mode": "exact" },
+    { "template": "github/hooks/no-push-to-protected.sh", "project": ".github/hooks/no-push-to-protected.sh", "mode": "exact" },
+    { "template": "github/hooks/conventional-commits.sh", "project": ".github/hooks/conventional-commits.sh", "mode": "exact" },
+    { "template": "github/hooks/test-tamper.py", "project": ".github/hooks/test-tamper.py", "mode": "exact" },
+    { "template": "github/hooks/dod-evidence.py", "project": ".github/hooks/dod-evidence.py", "mode": "exact" },
+    { "template": "github/hooks/docs-only-push.sh", "project": ".github/hooks/docs-only-push.sh", "mode": "exact" },
+    { "template": "github/hooks/run-tests.sh", "project": ".github/hooks/run-tests.sh", "mode": "exact" },
+    { "template": "github/PULL_REQUEST_TEMPLATE.md", "project": ".github/PULL_REQUEST_TEMPLATE.md", "mode": "exact" },
+    { "template": "github/labels.json", "project": ".github/labels.json", "mode": "exact" },
+    { "template": "github/setup-github.sh", "project": ".github/setup-github.sh", "mode": "exact" },
+    { "template": "config/.coderabbit.yaml", "project": ".coderabbit.yaml", "mode": "exact" },
+    { "template": "config/greptile.json", "project": ".greptile/config.json", "mode": "exact" },
+
+    { "template": "lefthook.yml", "project": "lefthook.yml", "mode": "review" },
+    { "template": "github/workflows/ci.yml", "project": ".github/workflows/ci.yml", "mode": "review" },
+    { "template": "github/workflows/audit.yml", "project": ".github/workflows/audit.yml", "mode": "review" },
+    { "template": "github/workflows/audit-nightly.yml", "project": ".github/workflows/audit-nightly.yml", "mode": "review" },
+    { "template": "github/workflows/release-please.yml", "project": ".github/workflows/release-please.yml", "mode": "review" },
+    { "template": "github/workflows/dependabot-auto-merge.yml", "project": ".github/workflows/dependabot-auto-merge.yml", "mode": "review" },
+    { "template": "github/dependabot.yml", "project": ".github/dependabot.yml", "mode": "review" }
+  ]
+}
