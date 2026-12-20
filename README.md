@@ -194,13 +194,17 @@ The standards live here; each project carries copies. `templates/standards-manif
 
 | Mode | Files | What sync does |
 | --- | --- | --- |
-| `exact` | `AGENTS.md`, `plinth/coding-standards-*.md` (the ones the project uses), `.github/hooks/*`, PR template, `labels.json`, `setup-github.sh`, review configs | copied verbatim |
+| `exact` | `AGENTS.md`, `plinth/coding-standards-*.md` (the ones the project uses), `.github/hooks/*`, PR and issue templates, `labels.json`, `setup-github.sh`, review configs, `.gitmessage`, markdownlint config, `.claude/commands/spec-*.md` | copied verbatim — except on a project's **first** sync, where a differing file is kept and the standard is written beside it as `<name>.standards<ext>` to merge by hand |
 | `create` | `plinth/deviations.md`, `plinth/test-audit-log.md` | written only if missing (project-owned after that) |
-| `review` | `ci.yml`, `lefthook.yml`, the other workflows, `dependabot.yml` | never overwritten: the diff is shown for a person or agent to merge |
+| `merge-words` | `cspell.json` | the standard's spelling words are added to the project's list |
+| `review` | `ci.yml`, `lefthook.yml`, the other workflows, `dependabot.yml`, `release-please-config.json` | never written; reported only when **the standard changed** since the project last synced, as a diff of that change |
 
-- **Check** (read-only; what the weekday digest runs, filing a `standards-sync` issue when a repo is behind — it never changes a repo): `python3 tools/standards_sync.py --check <project-dir>` (`--json` for machines). Exit 1 when behind.
-- **Sync** from a thread opened in that project: `/standards-sync`, which runs `python3 ~/dev/new-project-scaffold/tools/standards_sync.py --apply .`, walks through the review diffs and the first-time `@AGENTS.md` adoption, and opens a `chore/standards-sync` PR.
+A project's `plinth/standards.lock` records which version of each template it was last reconciled with, so a project's own customizations of `review` files aren't reported as drift — only the standard's later changes are.
+
+- **Check** (read-only; the weekday digest runs it and files a `standards-sync` issue — it never changes a repo): `python3 tools/standards_sync.py check <project-dir> [--json]`. Exit 0 = current, 1 = behind, 2 = error.
+- **Sync** from a thread opened in that project: `/standards-sync` — updates this checkout, runs `apply`, walks through the hand merges, then `mark-synced` (which writes the lock and `plinth/STANDARDS_VERSION`, and refuses while anything is unmerged) and opens a `chore/standards-sync` PR.
 - **Opt a file out** with a line `sync-skip: <path>` in the project's `plinth/deviations.md`, next to the reason.
+- Regression checks: `bash tools/check_standards_sync.sh`.
 
 ## Adding the tooling to an existing (non-scaffolded) project
 
