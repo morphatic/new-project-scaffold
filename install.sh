@@ -14,9 +14,11 @@
 #   - Merges user/settings.json into ~/.claude/settings.json: the keys it
 #     names are owned here and replaced; everything else Claude Code wrote
 #     (plugins, status line, UI choices) is kept. Backed up before writing.
-#   - Pins the user-scope MCP servers listed in user/mcp-servers.json,
-#     keeping each server's stored env/headers.
 #   - Deletes retired files listed in user/retired.txt.
+#   - Pins the user-scope MCP servers listed in user/mcp-servers.json,
+#     keeping each server's stored env/headers. Claude Code refuses this
+#     step inside one of its own sessions (by design), so when an agent
+#     runs install.sh it is skipped with the command to run yourself.
 #
 # Restart Claude Code (or start a new thread) afterwards: settings, hooks and
 # agents are read at session start.
@@ -89,18 +91,26 @@ if [[ $DRY_RUN -eq 0 && -f "$CLAUDE_DIR/CLAUDE.md" ]] \
 fi
 copy_file "$SCRIPT_DIR/user/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md"
 
+# ${arr[@]+...}: expands to nothing for an empty array under `set -u`, even
+# on bash < 4.4 (macOS /bin/bash).
 echo "Merging settings -> $CLAUDE_DIR/settings.json"
-"$PYTHON" "$SCRIPT_DIR/tools/install_user_env.py" settings "${DRY_FLAG[@]}"
-
-echo "Pinning MCP servers -> ~/.claude.json (via 'claude mcp')"
-"$PYTHON" "$SCRIPT_DIR/tools/install_user_env.py" mcp "${DRY_FLAG[@]}"
+"$PYTHON" "$SCRIPT_DIR/tools/install_user_env.py" settings ${DRY_FLAG[@]+"${DRY_FLAG[@]}"}
 
 echo "Removing retired files"
-"$PYTHON" "$SCRIPT_DIR/tools/install_user_env.py" retire "${DRY_FLAG[@]}"
+"$PYTHON" "$SCRIPT_DIR/tools/install_user_env.py" retire ${DRY_FLAG[@]+"${DRY_FLAG[@]}"}
+
+# Last, and not fatal: a skipped or failed MCP pin must not stop the rest.
+echo "Pinning MCP servers (via 'claude mcp')"
+MCP_STATUS=0
+"$PYTHON" "$SCRIPT_DIR/tools/install_user_env.py" mcp ${DRY_FLAG[@]+"${DRY_FLAG[@]}"} || MCP_STATUS=$?
 
 echo ""
 if [[ $DRY_RUN -eq 1 ]]; then
   echo "Dry run: nothing was changed."
 else
   echo "Done. Start a new Claude Code thread to pick up settings, hooks and agents."
+fi
+if [[ $MCP_STATUS -ne 0 ]]; then
+  echo "Note: the MCP step did not complete (see above). Everything else was installed."
+  exit "$MCP_STATUS"
 fi
