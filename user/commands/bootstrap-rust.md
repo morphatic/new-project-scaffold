@@ -23,7 +23,7 @@ Decision inputs, in order:
 1. **Explicit positional arg.** If the user invoked `/bootstrap-rust <path>`, use that path. Skip to the "decision" below.
 2. **Workspace markers at repo root.** Any of these means the root is already claimed by a workspace and you MUST target a subdirectory:
    - Root `Cargo.toml` has a `[workspace]` section (possibly with `members` listed).
-   - `pnpm-workspace.yaml` exists at repo root (the repo is a hybrid TS+Rust monorepo).
+   - `pnpm-workspace.yaml` with a `packages:` key exists at repo root (the repo is a hybrid TS+Rust monorepo).
    - Root `package.json` has a `"workspaces"` field.
 3. **NLSpec signals.** Read `plinth/specs/*.nlspec.md` (prefer the top-level spec). Look for:
    - §2 Architecture describing more than one deployable (web app + API, frontend + worker, app + library).
@@ -121,6 +121,7 @@ Open `.github/workflows/ci.yml`.
 ```yaml
 - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
   with:
+    toolchain: stable   # explicit: the SHA pin must not depend on the action's default
     components: rustfmt, clippy
 - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 - run: cargo fmt --all -- --check
@@ -139,6 +140,7 @@ Open `.github/workflows/ci.yml`.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

@@ -23,7 +23,7 @@ Decision inputs, in order:
 
 1. **Explicit positional arg.** If the user invoked `/bootstrap-nextjs <path>`, use that path.
 2. **Workspace markers at repo root.** Any of these means the root is claimed by a workspace and you MUST target a subdirectory:
-   - `pnpm-workspace.yaml` exists.
+   - `pnpm-workspace.yaml` exists **and has a `packages:` key** (a file with only settings, such as `minimumReleaseAge`, is not a workspace).
    - Root `package.json` has a `"workspaces"` field.
    - Root `Cargo.toml` has a `[workspace]` section (hybrid monorepo).
 3. **NLSpec signals.** Read `plinth/specs/*.nlspec.md`. Next.js specifically is almost always paired with another component (an API, a worker, a mobile app) when the NLSpec describes anything beyond a marketing site. Look for:

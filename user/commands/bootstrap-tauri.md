@@ -21,7 +21,7 @@ Tauri apps are inherently single-deployable desktop (and optionally mobile) apps
 **Check before proceeding:**
 
 1. **Workspace markers at repo root.** If any of these exist, **stop**:
-   - `pnpm-workspace.yaml`
+   - `pnpm-workspace.yaml` with a `packages:` key
    - Root `package.json` with a `"workspaces"` field
    - Root `Cargo.toml` with a `[workspace]` section
 
@@ -319,6 +319,7 @@ Tauri desktop CI is a platform matrix. Replace the default CI test block with:
     node-version: <verified LTS>
     cache: pnpm
 - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+  with: { toolchain: stable }
 - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
   with:
     workspaces: './src-tauri -> target'

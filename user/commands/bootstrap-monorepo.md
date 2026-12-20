@@ -15,7 +15,7 @@ This command does NOT install any language-specific tooling into any package. It
 ## Step 0 — Preconditions
 
 1. A tiered NLSpec exists at `plinth/specs/*.nlspec.md`. If not, stop and tell the user to run `/spec-quick` first.
-2. No workspace markers already at repo root (check: `pnpm-workspace.yaml`, root `package.json` with `"workspaces"`, root `Cargo.toml` with `[workspace]`). If any exist, the repo is already a workspace — stop and tell the user this command is idempotent-ish but assumes a fresh repo; running it over an existing workspace would overwrite shared config. Proceed only on explicit confirmation.
+2. No workspace markers already at repo root (check: `pnpm-workspace.yaml` with a `packages:` key, root `package.json` with `"workspaces"`, root `Cargo.toml` with `[workspace]`). If any exist, the repo is already a workspace — stop and tell the user this command is idempotent-ish but assumes a fresh repo; running it over an existing workspace would overwrite shared config. Proceed only on explicit confirmation.
 3. No root-level `package.json` or `Cargo.toml` from a previous single-app bootstrap. If present, stop and ask the user whether to migrate (move existing code into a subpackage) or abort.
 
 ## Step 1 — Identify components from the NLSpec
@@ -61,6 +61,10 @@ Do NOT create the per-component directories yet — the per-language bootstraps 
 packages:
   - 'apps/*'
   - 'packages/*'
+
+# Release-age delay (standards v1): never install a release younger than
+# 3 days. Must live here, not in .npmrc: pnpm 11+ ignores it there.
+minimumReleaseAge: 4320
 ```
 
 Omit `packages/*` if the layout won't include a `packages/` directory.
@@ -123,11 +127,6 @@ Omit `[workspace]` entirely if the NLSpec has zero Rust components. But if Rust 
 
 Look up current versions of prettier, cspell, markdownlint-cli. Set `packageManager` to the pnpm version the user has installed (run `pnpm -v`).
 
-Also write the release-age delay (standards v1) to a root `.npmrc`, so pnpm never installs a release younger than 3 days:
-
-```ini
-minimum-release-age=4320
-```
 
 Then run `pnpm install` at the root so the lockfile is created and shared dev deps are available.
 

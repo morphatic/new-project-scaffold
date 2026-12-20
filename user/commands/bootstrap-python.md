@@ -24,7 +24,7 @@ Decision inputs, in order:
 2. **Workspace markers at repo root.** Any of these means the root is already claimed by a workspace and you MUST target a subdirectory:
    - Root `pyproject.toml` has a `[tool.uv.workspace]` section.
    - Root `Cargo.toml` has a `[workspace]` section (hybrid Rust+Python monorepo).
-   - `pnpm-workspace.yaml` exists at repo root, or root `package.json` has a `"workspaces"` field.
+   - `pnpm-workspace.yaml` with a `packages:` key exists at repo root, or root `package.json` has a `"workspaces"` field.
 3. **NLSpec signals.** Read `plinth/specs/*.nlspec.md` (prefer the top-level spec). Look for §2 Architecture describing more than one deployable, stack declarations naming multiple runtimes, or explicit mentions of monorepo / workspace / `apps/` / `packages/`.
 4. **Existing monorepo layout.** `apps/`, `crates/`, `packages/` directories already present at repo root.
 

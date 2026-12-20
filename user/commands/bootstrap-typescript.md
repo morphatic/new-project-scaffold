@@ -22,7 +22,7 @@ Decision inputs, in order:
 
 1. **Explicit positional arg.** If the user invoked `/bootstrap-typescript <path>`, use that path. Skip to the "decision" below.
 2. **Workspace markers at repo root.** Any of these means the root is already claimed by a workspace and you MUST target a subdirectory:
-   - `pnpm-workspace.yaml` exists.
+   - `pnpm-workspace.yaml` exists **and has a `packages:` key** (a file with only settings, such as `minimumReleaseAge`, is not a workspace).
    - Root `package.json` has a `"workspaces"` field.
    - Root `Cargo.toml` has a `[workspace]` section (the repo is a hybrid monorepo).
 3. **NLSpec signals.** Read `plinth/specs/*.nlspec.md` (prefer the top-level spec; if multiple, identify which is the product spec). Look for:
@@ -71,14 +71,14 @@ pnpm pkg set packageManager="pnpm@$(pnpm -v)"
 
 (In workspace mode the root `package.json` already carries it — `/bootstrap-monorepo` step 5.)
 
-**Release-age delay (standards v1):** if the repo root has no `.npmrc` with it yet, create one so pnpm never installs a release younger than 3 days (compromised releases are usually yanked within that window):
+**Release-age delay (standards v1):** make sure the repo root's `pnpm-workspace.yaml` has the setting (create the file with just this line if it doesn't exist), so pnpm never installs a release younger than 3 days (compromised releases are usually yanked within that window):
 
-```ini
-# .npmrc (repo root)
-minimum-release-age=4320
+```yaml
+# pnpm-workspace.yaml (repo root)
+minimumReleaseAge: 4320
 ```
 
-`4320` is minutes. Security fixes that need a newer version get an explicit, reviewed exception (`minimum-release-age-exclude[]=<pkg>`), never a lowered global value.
+`4320` is minutes. Use `pnpm-workspace.yaml`, **not** `.npmrc`: pnpm 10 reads either, but pnpm 11 and later silently ignore `minimum-release-age` in `.npmrc`. Security fixes that need a newer version get an explicit, reviewed exception (`minimumReleaseAgeExclude: [<pkg>]`), never a lowered global value.
 
 In workspace mode: give the package a real `"name"` (e.g., `"@<repo>/<target-leaf>"`) so `pnpm add --filter` works later.
 
