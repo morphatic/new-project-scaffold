@@ -64,7 +64,9 @@
     "Vercel",
     "fbca",
     "pipefail",
-    "mypy"
+    "mypy",
+    "zizmor",
+    "spoofable"
   ],
   "flagWords": [],
   "ignorePaths": [
