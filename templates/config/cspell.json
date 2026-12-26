@@ -55,7 +55,16 @@
     "gsub",
     "rtype",
     "tostring",
-    "elif"
+    "elif",
+    "fdescribe",
+    "esac",
+    "tolower",
+    "PATHCONV",
+    "Prereqs",
+    "Vercel",
+    "fbca",
+    "pipefail",
+    "mypy"
   ],
   "flagWords": [],
   "ignorePaths": [
