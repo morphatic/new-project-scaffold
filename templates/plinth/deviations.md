@@ -2,7 +2,7 @@
 
 This repo follows the shared contract in `AGENTS.md` and the coding standards in `plinth/coding-standards-*.md`, synced from `new-project-scaffold` (version in `plinth/STANDARDS_VERSION`). Anything this repo does differently is recorded here, so the difference is a decision rather than drift. **Where this file and `AGENTS.md` disagree, this file wins for this repo.**
 
-The weekday maintenance digest and the standards sync read this file: a difference that is listed here is not reported as drift.
+The standards sync (`tools/standards_sync.py`) reads one thing from this file mechanically: a line `sync-skip: <project path>` opts that file out of syncing entirely. That also hides the standard's future changes to the file, so add one only with Morgan's agreement, next to the reason. Everything else here is for whoever merges a sync or reads the weekday digest: keep a listed difference rather than reverting it.
 
 ## How to add a deviation
 

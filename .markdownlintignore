@@ -1,5 +1,5 @@
 # Agent-consumed prompt/template content, not human docs — exempt from
-# markdown style rules. Real docs (README, CLAUDE.md, features/, github/)
+# markdown style rules. Real docs (README, AGENTS.md, CLAUDE.md, features/, github/)
 # stay linted.
 node_modules
 plinth/

@@ -117,7 +117,7 @@ What you get:
 - `.coderabbit.yaml` and `.greptile/config.json` — external (level 2) review, **on request only**, automatic review off. CodeRabbit: the `review:external` label starts a review, or comment `@coderabbitai review`. Greptile: add the label **and** comment `@greptileai` (its docs describe the label as a filter, not a trigger). Only Morgan's PRs are reviewed by Greptile; bot PRs are ignored by CodeRabbit.
 - `AGENTS.md` — **the shared working contract** (standards v1, #9), identical in every repo and read natively by Codex: planning and check-ins, merge/release/deploy approval, cross-repo rules, git and CI-cost rules, supply chain, secrets, the eight-point "meaningful test" bar and test-audit process, code-review levels, model routing and `/handoff`. Synced from `templates/AGENTS.md`; never edited in a project.
 - `CLAUDE.md` — imports `@AGENTS.md`, then holds only project specifics: what the project is, `plinth/` pointers, its branching model and PR target, its test command and coverage floor, and the **current state** section that `/handoff` keeps current.
-- `plinth/deviations.md` — where a project records a deliberate exception to (or project-specific addition to) the standards. A listed deviation is a decision, not drift.
+- `plinth/deviations.md` — where a project records a deliberate exception to (or project-specific addition to) the standards. A listed deviation is a decision, not drift; the sync tool itself acts only on its `sync-skip: <path>` lines.
 - `plinth/STANDARDS_VERSION` — the standards version this project was synced to (`templates/plinth/STANDARDS_VERSION`).
 - `plinth/test-audit-log.md` — the test-audit process and the log of removal decisions, accepted and rejected.
 - Initial git commit on `main`, then a switch to `develop` (if two-tier). Lefthook installed.
@@ -229,6 +229,24 @@ And project-level (only in scaffolded projects, via `.claude/commands/`):
 To use `/spec-quick` in a non-scaffolded project, copy it from `templates/claude/commands/spec-quick.md` into `.claude/commands/` there, or promote it to user-level by copying to `~/.claude/commands/`.
 
 ---
+
+## Keeping projects in sync with the standards
+
+The standards live here; each project carries copies. `templates/standards-manifest.json` lists every synced file and how it syncs:
+
+| Mode | Files | What sync does |
+| --- | --- | --- |
+| `exact` | `AGENTS.md`, `plinth/coding-standards-*.md` (the ones the project uses), `.github/hooks/*`, PR and issue templates, `labels.json`, `setup-github.sh`, review configs, `.gitmessage`, markdownlint config, `.claude/commands/spec-*.md` | copied verbatim — except on a project's **first** sync, where a differing file is kept and the standard is written beside it as `<name>.standards<ext>` to merge by hand |
+| `create` | `plinth/deviations.md`, `plinth/test-audit-log.md` | written only if missing (project-owned after that) |
+| `merge-words` | `cspell.json` | the standard's spelling words are added to the project's list |
+| `review` | `ci.yml`, `lefthook.yml`, the other workflows, `dependabot.yml`, `release-please-config.json` | never written; reported only when **the standard changed** since the project last synced, as a diff of that change |
+
+A project's `plinth/standards.lock` records which version of each template it was last reconciled with, so a project's own customizations of `review` files aren't reported as drift — only the standard's later changes are. `new-project` writes it at scaffold time, so a new project starts in sync (its action pins included); an existing repo gets one from its first `mark-synced`.
+
+- **Check** (read-only; the weekday digest runs it and files a `standards-sync` issue — it never changes a repo): `python3 tools/standards_sync.py check <project-dir> [--json]`. Exit 0 = current, 1 = behind, 2 = error.
+- **Sync** from a thread opened in that project: `/standards-sync` — updates this checkout, runs `apply`, walks through the hand merges, then `mark-synced` (which writes the lock and `plinth/STANDARDS_VERSION`, and refuses while anything is unmerged) and opens a `chore/standards-sync` PR.
+- **Opt a file out** with a line `sync-skip: <path>` in the project's `plinth/deviations.md`, next to the reason.
+- Regression checks: `bash tools/check_standards_sync.sh`.
 
 ## Adding the tooling to an existing (non-scaffolded) project
 
