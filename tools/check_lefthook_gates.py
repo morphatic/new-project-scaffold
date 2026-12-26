@@ -8,7 +8,7 @@ refuses it. Run after changing either script:
 
     python3 tools/check_lefthook_gates.py
 """
-# cspell:ignore untick muls backticked pytestmark vitest addopts naddopts regen
+# cspell:ignore untick muls backticked pytestmark vitest addopts naddopts regen AYANAMSHA ephe sepl
 from __future__ import annotations
 
 import subprocess
@@ -98,6 +98,21 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("vitest config exclude", {"vitest.config.ts": "export default {\n  test: {},\n};\n"}, {"vitest.config.ts": "export default {\n  test: { exclude: ['src/slow/**'] },\n};\n"}, "chore: x", True),
     ("pytest addopts -k", {"pyproject.toml": "[tool.pytest.ini_options]\n"}, {"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '-k \"not slow\"'\n"}, "chore: x", True),
     ("package.json test script narrowed", {"package.json": "{\n  \"scripts\": {\n    \"test\": \"vitest run\"\n  }\n}\n"}, {"package.json": "{\n  \"scripts\": {\n    \"test\": \"vitest run src/fast\"\n  }\n}\n"}, "chore: x", True),
+    # floors, bands, ceilings, coverage (#20)
+    ("lowers a FLOOR_ constant", {"tests/parity.rs": "const FLOOR_AYANAMSHA: usize = 141;\n"}, {"tests/parity.rs": "const FLOOR_AYANAMSHA: usize = 100;\n"}, "test: x", True),
+    ("lowers a TS minRows", {"src/a.test.ts": "const minRows = 50;\n"}, {"src/a.test.ts": "const minRows = 5;\n"}, "test: x", True),
+    ("raises a *_CEILING", {"tests/sweep.rs": "const SWEEP_WITHIN_DAY_CEILING: f64 = 1.2e-5;\n"}, {"tests/sweep.rs": "const SWEEP_WITHIN_DAY_CEILING: f64 = 1.5e-4;\n"}, "test: x", True),
+    ("widens a *_BAND", {"tests/t.rs": "const LAT_BAND: f64 = 1e-6;\n"}, {"tests/t.rs": "const LAT_BAND: f64 = 1e-3;\n"}, "test: x", True),
+    ("assert >= FLOOR -> >= 0", {"tests/t.rs": "fn f() {\n    assert!(executed >= FLOOR_X, \"rows\");\n}\n"}, {"tests/t.rs": "fn f() {\n    assert!(executed >= 0, \"rows\");\n}\n"}, "test: x", True),
+    ("assert < bound raised", {"tests/test_a.py": "def test_a():\n    assert err < 1e-9\n"}, {"tests/test_a.py": "def test_a():\n    assert err < 1e-3\n"}, "test: x", True),
+    ("toBeGreaterThanOrEqual lowered", {"src/a.test.ts": "expect(rows).toBeGreaterThanOrEqual(100);\n"}, {"src/a.test.ts": "expect(rows).toBeGreaterThanOrEqual(1);\n"}, "test: x", True),
+    ("plinth/coverage-floor lowered", {"plinth/coverage-floor": "90\n"}, {"plinth/coverage-floor": "85\n"}, "chore: x", True),
+    ("ci --fail-under lowered", {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 80\n"}, "ci: x", True),
+    ("pytest --cov-fail-under lowered", {"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '--cov-fail-under=90'\n"}, {"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '--cov-fail-under=70'\n"}, "chore: x", True),
+    ("coverage fail_under lowered", {"pyproject.toml": "[tool.coverage.report]\nfail_under = 90\n"}, {"pyproject.toml": "[tool.coverage.report]\nfail_under = 60\n"}, "chore: x", True),
+    ("vitest thresholds lowered", {"vitest.config.ts": "      thresholds: { statements: 97, branches: 92, functions: 98, lines: 98 },\n"}, {"vitest.config.ts": "      thresholds: { statements: 97, branches: 80, functions: 98, lines: 98 },\n"}, "chore: x", True),
+    ("edits a binary fixture", {"tests/data/ephe/sepl_18.se1": "SE\x00\x01\x02data"}, {"tests/data/ephe/sepl_18.se1": "SE\x00\x01\x03data"}, "test: x", True),
+    ("edits an unknown-extension fixture", {"tests/fixtures/a.custom": "1\n"}, {"tests/fixtures/a.custom": "2\n"}, "test: x", True),
     ("Rust src orb with tolerance-free change", {"src/lib.rs": "pub fn f() -> u8 { 1 }\n"}, {"src/lib.rs": "pub fn f() -> u8 { 2 }\n"}, "fix: x", False),
     # allowed
     ("trailer explains it", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "it.skip('subs'")}, "test: x\n\nTest-Change: flaky upstream, tracked in #12\n", False),
@@ -113,6 +128,16 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("comment mentioning places", {"tests/t.rs": "/// which places the result at 1.26\n"}, {"tests/t.rs": "/// which places the result at 1.27\n"}, "test: x", False),
     ("source orb is domain data", {"src/aspects.rs": "pub fn default_orb() -> f64 { 8.0 }\nlet orb = 8.0;\n"}, {"src/aspects.rs": "pub fn default_orb() -> f64 { 6.0 }\nlet orb = 6.0;\n"}, "feat: x", False),
     ("Iterator::skip in Rust test", {"tests/t.rs": RS_BASE}, {"tests/t.rs": RS_BASE.replace("x() - 1.0", "v.iter().skip(1).count() as f64 - 1.0")}, "test: x", False),
+    ("raises a FLOOR_ constant", {"tests/parity.rs": "const FLOOR_AYANAMSHA: usize = 100;\n"}, {"tests/parity.rs": "const FLOOR_AYANAMSHA: usize = 141;\n"}, "test: x", False),
+    ("raises a FLOOR_ with a numeric trailing comment", {"tests/parity.rs": "const FLOOR_HOUSES: usize = 550;\n"}, {"tests/parity.rs": "const FLOOR_HOUSES: usize = 575; // 5 dates x 5 lats x 23 systems\n"}, "test: x", False),
+    ("lowers a FLOOR_ with a trailing comment", {"tests/parity.rs": "const FLOOR_HOUSES: usize = 575; // 5 x 5 x 23\n"}, {"tests/parity.rs": "const FLOOR_HOUSES: usize = 500; // 5 x 5 x 20\n"}, "test: x", True),
+    ("tightens a *_CEILING", {"tests/sweep.rs": "const SWEEP_CEILING: f64 = 1.5e-4;\n"}, {"tests/sweep.rs": "const SWEEP_CEILING: f64 = 1.2e-5;\n"}, "test: x", False),
+    ("raises the coverage floor", {"plinth/coverage-floor": "85\n"}, {"plinth/coverage-floor": "90\n"}, "chore: x", False),
+    ("raises an assert floor", {"tests/t.rs": "fn f() {\n    assert!(executed >= 10);\n}\n"}, {"tests/t.rs": "fn f() {\n    assert!(executed >= FLOOR_X);\n}\n"}, "test: x", False),
+    ("source MIN constant is domain data", {"src/heliacal.rs": "const MIN_YEAR: i32 = -5000;\n"}, {"src/heliacal.rs": "const MIN_YEAR: i32 = -13000;\n"}, "feat: x", False),
+    ("source band is domain data", {"src/layout.rs": "const RING_BAND: f64 = 12.0;\n"}, {"src/layout.rs": "const RING_BAND: f64 = 18.0;\n"}, "feat: x", False),
+    ("generator script beside fixtures", {"tests/data/gen.py": "N = 10\n"}, {"tests/data/gen.py": "N = 20\n"}, "test: x", False),
+    ("adds a new binary fixture", {"tests/t.rs": RS_BASE}, {"tests/data/ephe/new.se1": "SE\x00\x01"}, "test: x", False),
     ("rename test body only", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("expect(add(1, 2)).toBe(3)", "expect(add(2, 2)).toBe(4)")}, "test: x", False),
 ]
 
