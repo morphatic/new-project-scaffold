@@ -107,7 +107,10 @@ def load_manifest() -> list[dict]:
 def skipped_paths(project: Path, manifest_paths: set[str]) -> tuple[set[str], list[str]]:
     text = read(project / "plinth" / "deviations.md") or ""
     skips, warnings = set(), []
-    for m in re.finditer(r"(?im)sync-skip:\s*([^\s|]+)", text):
+    # The path must start with a path character, so prose that documents the
+    # syntax ("a `sync-skip:` line", "sync-skip: <project path>") isn't
+    # mistaken for an entry.
+    for m in re.finditer(r"(?im)sync-skip:[ \t]*[`'\"]?([\w.][^\s|]*)", text):
         # Tolerate Markdown around the path: backticks, quotes, trailing
         # punctuation (but not a leading dot: `.github/...`).
         path = m.group(1).strip("`'\"").rstrip(",.;:|").strip("`'\"").removeprefix("./")

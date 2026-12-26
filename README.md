@@ -5,17 +5,27 @@ Morgan's infrastructure for starting new projects with sensible defaults and kee
 Three layers:
 
 1. **Scaffold** (`new-project` script + `templates/`) — run once per new project. Creates directory structure, configs, spec templates, and an initial git commit.
-2. **User-level assets** (`user/hooks/` + `user/commands/`) — the global Claude Code hooks and slash commands, versioned here and synced into `~/.claude/` by `install.sh`. Edit the sources here, never the live copies.
+2. **User-level agent environment** (`user/`) — the global Claude Code hooks, slash commands, agents, `CLAUDE.md`, managed settings and MCP pins, versioned here and installed into `~/.claude/` by `install.sh`. Edit the sources here, never the live copies.
 3. **This repo's own docs** (`plinth/`) — the design checklist and rationale behind the system.
 
 After cloning or editing anything under `user/`, run:
 
 ```bash
-bash install.sh          # sync user/hooks + user/commands into ~/.claude/
-bash install.sh --dry-run
+bash install.sh --dry-run   # show what would change
+bash install.sh             # install user/ into ~/.claude/
 ```
 
-`install.sh` does not touch `~/.claude/settings.json` — hook *registration* lives there and changes rarely; see "Global hooks" below for the expected blocks.
+Then start a new Claude Code thread: settings, hooks and agents are read at session start. What `install.sh` does:
+
+| Source | Installed to | How |
+| --- | --- | --- |
+| `user/hooks/`, `user/commands/`, `user/agents/` | `~/.claude/{hooks,commands,agents}/` | copied |
+| `user/CLAUDE.md` | `~/.claude/CLAUDE.md` | copied; the old copy is backed up |
+| `user/settings.json` | `~/.claude/settings.json` | **merged**: each top-level key in the fragment is owned here and replaced (`env` is merged key by key); keys Claude Code writes itself (plugins, status line, UI) are kept. Backed up first. `{{CLAUDE_DIR}}` and `{{LEFTHOOK_BIN}}` are filled in for this machine. |
+| `user/mcp-servers.json` | `~/.claude.json` (user-scope MCP servers) | `command`/`args` pinned via `claude mcp add-json` on stdin; each server's stored `env`/headers are kept and never printed. `.claude.json` is backed up first, and a failed add is rolled back. Claude Code refuses this step inside its own sessions, so when an agent runs `install.sh` it is skipped with the command to run from your terminal. |
+| `user/retired.txt` | — | listed files are deleted from `~/.claude/` |
+
+The JSON half lives in `tools/install_user_env.py`.
 
 ---
 
@@ -31,7 +41,8 @@ Installed globally on the machine:
 | `cspell` | Lint hook invokes it when a project has `cspell.json` | `pnpm add -g cspell` |
 | `markdownlint-cli` | Lint hook invokes `markdownlint` when a project has `.markdownlint.json` | `pnpm add -g markdownlint-cli` |
 | `lefthook` | Scaffolded repos use it for pre-commit / commit-msg / pre-push hooks | `pnpm add -g lefthook` |
-| `gh` CLI | `setup-github.sh` applies branch protection, merge strategy, and default-branch settings via `gh api` | `winget install GitHub.cli`, then `gh auth login` |
+| `gh` CLI | `setup-github.sh` applies branch protection, merge strategy, labels, Actions and security settings via `gh api` | `winget install GitHub.cli`, then `gh auth login` |
+| `jq` | `setup-github.sh` and `tools/apply_labels.sh` read `labels.json`; CI guard steps use it too | `winget install jqlang.jq` |
 | `uv` (Python stacks only) | `/bootstrap-python` uses it for environments, dependencies, and interpreter installs | `winget install astral-sh.uv` (or `curl -LsSf https://astral.sh/uv/install.sh \| sh`) |
 | `prodkit` (optional) | `/spec-interview` slash command reads its framework | `git clone https://github.com/ramybarsoum/prodkit ~/dev/prodkit` |
 
@@ -39,15 +50,22 @@ Verify with: `pnpm list -g` and `gh auth status`.
 
 ### Windows-only: `LEFTHOOK_BIN` shim
 
-pnpm installs `lefthook` as a bash shim (no `.exe`), so lefthook's generated git-hook scripts can't locate the binary by the usual resolution order. Add this to `~/.bash_profile`:
+pnpm installs `lefthook` as a shell shim (`lefthook`, plus `lefthook.CMD`), and lefthook's generated git-hook scripts can't locate it on their own: they fall through to `Can't find lefthook in PATH` and **exit 0, so every hook is silently skipped**. Commits and pushes still succeed, which is why this goes unnoticed.
 
-```bash
-export LEFTHOOK_BIN="$(cygpath -u "$LOCALAPPDATA")/pnpm/lefthook"
-```
+- **Claude Code:** `install.sh` sets `LEFTHOOK_BIN` in `~/.claude/settings.json` `env`, so agent shells get it.
+- **Your terminal:** add this to `~/.bash_profile`:
 
-(Or hardcode the path if `cygpath` isn't on PATH — it resolves to `/c/Users/<you>/AppData/Local/pnpm/lefthook`.)
+  ```bash
+  export LEFTHOOK_BIN="$(cygpath -u "$LOCALAPPDATA")/pnpm/lefthook"
+  ```
 
-Without this, `git commit` / `git push` will fail with "lefthook not found" after `lefthook install`.
+- **Every other process** (Codex, IDEs, GUI git clients): set it once as a Windows user environment variable, from PowerShell:
+
+  ```powershell
+  [Environment]::SetEnvironmentVariable('LEFTHOOK_BIN', '/c/Users/<you>/AppData/Local/pnpm/lefthook', 'User')
+  ```
+
+Check: a commit with a bad message must be rejected. If it goes through and printed `Can't find lefthook in PATH`, the hooks are not running.
 
 ---
 
@@ -59,8 +77,10 @@ new-project                         # uses folder name as slug, prompts for desc
 new-project --desc "one-liner"      # skip the description prompt
 new-project --with-staging          # two-tier (main + develop). Default for apps/sites/services.
 new-project --without-staging       # trunk-based (main only). Good for libraries and utilities.
-new-project --force                 # allow scaffolding into a non-empty folder
+new-project --force                 # allow scaffolding into a non-empty folder or existing repo
 ```
+
+The new repo always starts on `main`, whatever your global `init.defaultBranch` says. With `--force` into an **existing** repo, the scaffold adds its commit on top of the current branch (it never rewrites your history), creates `main` and `develop` only if they are missing (`develop` always forks from `main`), and never renames or moves a branch you already have. If an existing target branch doesn't contain the scaffold commit, it stays on the current branch and tells you to bring the commit across with a PR.
 
 What you get:
 
@@ -72,20 +92,34 @@ What you get:
 - `.claude/commands/spec-{quick,interview,audit}.md` — project-level slash commands.
 - `.editorconfig`, `.gitignore`, `cspell.json`, `.markdownlint.json`, `.markdownlintignore` — baseline configs. `cspell.json` is seeded with the project slug at scaffold time (coined names like `heliotrek` aren't dictionary words). Lint exclusions live in `cspell.json`'s `ignorePaths` and `.markdownlintignore` — not in `ci.yml` — so CI, local runs and the lint-on-write hook all agree. Both exclude generated output (`CHANGELOG.md`, `docs/api/`, `coverage/`); linting a release-please changelog is what blocks a project's first release.
 - `.gitmessage` — Conventional Commits reference (wired up via `commit.template`).
-- `lefthook.yml` — runs the three git hooks below.
-- `.github/hooks/no-commit-on-protected.sh` — pre-commit, blocks commits on `main`/`master`/`develop`.
-- `.github/hooks/conventional-commits.sh` — commit-msg, enforces `<type>[(<scope>)][!]: <desc>`.
-- `.github/hooks/no-push-to-protected.sh` — pre-push, blocks pushes from a protected branch.
+- `lefthook.yml` — the local gates from `AGENTS.md`. They bind every agent and human, not just Claude Code:
+  - **pre-commit:** `no-commit-on-protected.sh` (blocks commits on `main`/`master`/`develop`); `cspell`, `markdownlint`, `rustfmt`, `prettier` and `ruff` on staged files (each a no-op until its stack exists); `dod-evidence.py` (a ticked Definition-of-Done box must name its evidence — only the items the commit touches are checked).
+  - **commit-msg:** `conventional-commits.sh`; **`test-tamper.py`**, which refuses an added skip/focus marker, a deleted test, a changed tolerance or an edited fixture/snapshot unless the commit message explains it with a `Test-Change: <why>` trailer. Environment-gated tests (`runIf`, env-reading `skipIf`) are allowed. It replaces the Claude-only `tdd-guard` with a check Codex can't miss either.
+  - **pre-push:** `no-push-to-protected.sh`; `docs-only-push.sh` (holds back a push whose commits touch only Markdown / `plinth/`; override with `DOCS_ONLY_PUSH=1`); `run-tests.sh` (the project's suite, detected from `package.json` / `Cargo.toml` / `uv.lock`).
+  - Skip one command for one run with `LEFTHOOK_EXCLUDE=<name>` and say why in the PR. CI's `test-tamper` job re-runs that check over the whole PR, so `--no-verify` doesn't get round it.
 - `.github/workflows/ci.yml` — compute-budget CI (pattern ported from heliotrek): a `changes` path-filter job gates `test` and `audit` so pushes only run jobs whose inputs could have changed; `lint` always runs; a weekly full-matrix schedule + `workflow_dispatch` keep the filters honest; every job carries `timeout-minutes`; the `CI (required check)` aggregate accepts success-or-skipped via `jq`. Test job has commented per-language templates to uncomment.
-- `.github/workflows/audit.yml` — reusable dependency-advisory workflow: called from ci.yml when the dependency graph changes, plus a daily self-schedule so new CVEs surface even when no code is moving. Ecosystem steps activate automatically when a lockfile appears.
-- `.github/PULL_REQUEST_TEMPLATE.md` — What / Why / Testing / Spec impact / Checklist.
+- `.github/workflows/audit.yml` — reusable dependency-advisory workflow, called from ci.yml when the dependency graph changes, so PRs that change dependencies stay gated by it. Ecosystem steps activate automatically when a lockfile appears.
+- `.github/workflows/audit-nightly.yml` — runs `audit.yml` daily against the default branch. A failure **opens or updates one `security` issue** (and a later clean run closes it) instead of failing anyone's PR: a new advisory must not block unrelated PRs, including the Dependabot PRs that would fix it (standards v1).
+- `.github/PULL_REQUEST_TEMPLATE.md` — What / Why / Testing (with "protects X; would fail if Y" per new test, local checks, mutation result, manual-test steps) / Spec impact / Review (level + rubric line, external-review findings log) / Checklist.
 - `.github/ISSUE_TEMPLATE/` — structured bug / enhancement / docs forms (intent, acceptance criteria, spec anchor, visible-UI flag).
-- `.github/dependabot.yml` — monthly, minor+patch grouped into one PR per ecosystem (majors individual); npm/cargo/pip blocks commented and ready to enable.
-- `.github/workflows/dependabot-auto-merge.yml` — auto-enables squash-merge on dependabot patch PRs once required checks pass.
+- `.github/dependabot.yml` — monthly, minor+patch grouped into one PR per ecosystem (majors individual), with a **3-day `cooldown`** on every ecosystem (security updates are exempt); npm/cargo/pip blocks commented and ready to enable.
+- `.github/workflows/dependabot-auto-merge.yml` — auto-enables squash-merge on Dependabot **patch and minor** PRs; GitHub merges only once required checks pass. The one standing exception to "never merge without Morgan's approval".
 - `.github/workflows/release-please.yml` + `release-please-config.json` + `.release-please-manifest.json` — release-please reads the Conventional Commits on `main` and opens/maintains a release PR with version bump + `CHANGELOG.md`. Merging that PR tags the release. Default release-type is `simple` (manages `version.txt` + changelog); switch to `node`/`rust`/`python` in the config when the stack is chosen.
+  - **Create a `RELEASE_PLEASE_TOKEN` secret** (a fine-grained PAT for this repo: Contents + Pull requests, read/write). Release PRs opened with the default token never trigger CI, so branch protection blocks their merge until someone closes and reopens them.
+  - **A guard step fails the run if a version the manifest records has no tag.** release-please can merge a release PR, report success and tag nothing (morphatic/swephrs#65); the guard turns that silence red. It reads the manifest and tags through the API (the job has no checkout), skips `0.0.0`, and handles multi-package manifests and component tags (`<component>-vX.Y.Z`, with the component taken from the config or the package's own name).
+  - A commented `publish` job shows the standards v1 shape for publishing: an approval environment, OIDC trusted publishing, no caches and a pinned npm.
   - **`separate-pull-requests` must stay `true`, and do not add a `pull-request-title-pattern`.** Either one makes a merged release PR silently do nothing — no tag, no release, no publish — on a green workflow run, and then wedge every later release until a tag is created by hand. `separate-pull-requests: false` enables release-please's Merge plugin, which rebuilds the release PR on a branch with no component segment; on merge the component mismatches and `buildRelease()` bare-returns. With one package, `true` still produces exactly one PR. The `lint` job enforces both rules, so the mistake fails on the PR that introduces it rather than at release time.
-- `.github/setup-github.sh` — one-shot GitHub config: squash-merge only, auto-delete branches, standard labels (`priority:*`, `NOT4AI`), branch protection on `main` (+ `develop` when two-tier), required status check = `CI (required check)`, `enforce_admins: true`.
-- `CLAUDE.md` — pointer into `plinth/`, plus git-workflow, PR-workflow (never merge without explicit approval; manual-test steps + wait), external-service (no silent provider swaps; aesthetics is Morgan's call) and hard TDD discipline rules (tests-first; never skip/disable; never edit a test to make it pass; done means the full suite passes).
+- `.github/setup-github.sh` — GitHub config, safe to re-run (`--dry-run` shows what would change; `--labels-only` just applies labels):
+  - squash-merge only, auto-delete branches, auto-merge allowed (for Dependabot's green patch/minor PRs);
+  - the standard labels from `.github/labels.json`: type, `priority:*`, `blocked`, `cross-repo`, `NOT4AI`, `review:external`, `maintenance`, `standards-sync`, `standards-v1`;
+  - branch protection on `main` (+ `develop` when two-tier), required status check = `CI (required check)`, `enforce_admins: true`;
+  - **supply chain (standards v1):** actions must be pinned to full SHAs, read-only default `GITHUB_TOKEN`, a ruleset stopping release tags (`v*`, `*-v*`) being deleted or moved, `release` (and, two-tier, `production`) environments requiring your approval, and the free security features (Dependabot alerts and security updates; secret scanning and push protection on public repos only). Each of these is best-effort: one your plan doesn't include is reported and skipped.
+- `.coderabbit.yaml` and `.greptile/config.json` — external (level 2) review, **on request only**, automatic review off. CodeRabbit: the `review:external` label starts a review, or comment `@coderabbitai review`. Greptile: add the label **and** comment `@greptileai` (its docs describe the label as a filter, not a trigger). Only Morgan's PRs are reviewed by Greptile; bot PRs are ignored by CodeRabbit.
+- `AGENTS.md` — **the shared working contract** (standards v1, #9), identical in every repo and read natively by Codex: planning and check-ins, merge/release/deploy approval, cross-repo rules, git and CI-cost rules, supply chain, secrets, the eight-point "meaningful test" bar and test-audit process, code-review levels, model routing and `/handoff`. Synced from `templates/AGENTS.md`; never edited in a project.
+- `CLAUDE.md` — imports `@AGENTS.md`, then holds only project specifics: what the project is, `plinth/` pointers, its branching model and PR target, its test command and coverage floor, and the **current state** section that `/handoff` keeps current.
+- `plinth/deviations.md` — where a project records a deliberate exception to (or project-specific addition to) the standards. A listed deviation is a decision, not drift; the sync tool itself acts only on its `sync-skip: <path>` lines.
+- `plinth/STANDARDS_VERSION` — the standards version this project was synced to (`templates/plinth/STANDARDS_VERSION`).
+- `plinth/test-audit-log.md` — the test-audit process and the log of removal decisions, accepted and rejected.
 - Initial git commit on `main`, then a switch to `develop` (if two-tier). Lefthook installed.
 
 Next:
@@ -100,30 +134,34 @@ Next:
 - **Conventional Commits.** Commit-msg hook enforces `<type>[(<scope>)][!]: <description>`. Types: feat, fix, chore, docs, refactor, test, perf, build, ci, style, revert.
 - **Never push from a protected branch.** Pre-push hook blocks this locally; GitHub branch protection catches the server-side case.
 - **Squash-merge only, auto-delete on merge.** Set by `setup-github.sh`.
+- **Supply chain (standards v1).** Every action is pinned to a commit SHA with a `# vX.Y.Z` comment, which Dependabot keeps current. `new-project` moves the pins at scaffold time to the newest release that is at least 3 days old **within each action's current major** (`tools/pin_actions.py --same-major`), so a fresh repo doesn't open to a wall of bump PRs and never takes an unreviewed major. Major bumps happen in the quarterly review, which reads their release notes. The default `GITHUB_TOKEN` is read-only; jobs ask for more on the job. No `${{ }}` inside `run:` scripts; values go through `env:`. pnpm is never given `version:` in CI (it reads `packageManager`), and TypeScript bootstraps put `minimumReleaseAge: 4320` in `pnpm-workspace.yaml` (not `.npmrc`, which pnpm 11+ ignores for this setting), so pnpm never installs a release younger than 3 days.
 - **Wait for CI.** `gh pr checks --watch <num>`. Don't use `--admin` — `enforce_admins: true` on protected branches would reject it anyway.
 
 ---
 
 ## Global hooks (installed — no per-project action required)
 
-Versioned sources live in `user/hooks/` in this repo; the live copies in `~/.claude/hooks/` are synced by `install.sh` and registered in `~/.claude/settings.json`. They apply to every project you open. To change a hook: edit `user/hooks/`, run `bash install.sh`, and re-run `python3 tools/benchmark_hook.py` for compound-approver changes.
+Versioned sources live in `user/hooks/` in this repo; `install.sh` copies them to `~/.claude/hooks/` and registers them through the managed `user/settings.json`. They apply to every project you open. To change a hook: edit `user/hooks/`, run its check, then `bash install.sh`.
 
-### 1. compound-approver (PreToolUse / Bash)
+These hooks bind Claude Code only. For every agent and human, each scaffolded project's lefthook hooks enforce Conventional Commits and refuse commits on, and pushes from, a checked-out `main`/`develop`. They don't inspect push refspecs (`git push origin feat:main`); GitHub branch protection is the backstop for those.
 
-Auto-approves compound Bash commands (joined by `&&`, `||`, `;`, `|`) when every component is on the safe list. Bails on command substitution, file redirects, heredocs, `sudo`, destructive ops. Covers ~80% of compound commands in Morgan's history.
+Retired in standards v1 (#11): **compound-approver** (its "safe" list approved `cd x && gh pr merge N`; auto mode does the job it was built for) and **gitignore-autoupdate** (never fired in a real repo; every scaffolded repo ships a complete `.gitignore`).
 
-- Config: `~/.claude/hooks/compound-approver-config.json` — edit the JSON to extend coverage. No restart needed; hook re-reads each invocation.
-- Three tiers: `safe_commands` (unconditional), `safe_with_arg_check` (approved only when no denied flags/subcommands), `dangerous_first_tokens` (never approved).
-- Debug: `COMPOUND_APPROVER_LOG=1` → `compound-approver.log`.
+### 1. merge-guard (PreToolUse / Bash)
 
-### 2. gitignore-autoupdate (PostToolUse / Bash)
+Makes Claude **ask** before it merges, releases, tags, publishes or deploys: the standing rule that each of those needs Morgan's explicit approval for that specific action, in every mode, including auto mode and unattended runs. It never blocks; it returns `permissionDecision: "ask"`, which sends the call to the permission prompt instead of the auto-mode classifier.
 
-After each Bash command, scans the git root for well-known build/dep directories and appends missing entries to `.gitignore` under a managed block (`# --- added by gitignore-autoupdate ---`).
+- **Merges:** `gh pr … merge` (including `-R` forms), and `gh api` mutations of merges, refs or releases, plus GraphQL `mergePullRequest`.
+- **Releases and workflow runs:** `gh release create|edit|delete|upload`, `gh workflow run`, `gh run rerun`. A workflow may release or deploy, and the hook can't tell which.
+- **Publishes:** `npm|pnpm|yarn|bun|cargo|uv|poetry … publish` (flags allowed in between), `twine upload`.
+- **Deploys:** `wrangler … deploy`, `vercel --prod` / `--target production` / `promote`, `convex deploy`, and any package-manager script whose name contains deploy, release or publish (e.g. `pnpm deploy:worker`).
+- **Pushes:** of tags or anything version-shaped (`v1.2.3`, `core-v0.5.0`), `--mirror`/`--all`, and any push to `main`/`develop`: an explicit refspec, `HEAD`/`@`, or a bare push while one is checked out. The branch is resolved where the push runs: the payload's directory, the last `cd`, or `git -C`. Wrappers such as `bash -c`, `eval`, subshells, `time` and full paths to `git` are seen through. As a last resort, any `git … push` that mentions `main` or `develop` prompts.
+- Loose on purpose: a phrase inside a quoted string (e.g. a commit message mentioning `gh pr merge`) prompts too. A false positive costs one prompt; a false negative costs an unapproved release.
+- Checks: `python3 tools/check_merge_guard.py`.
 
-- Detects: `node_modules/`, `__pycache__/`, `.venv/`, `venv/`, `target/`, `dist/`, `.next/`, `.nuxt/`, `.svelte-kit/`, `.pytest_cache/`, `.ruff_cache/`, `.mypy_cache/`, `.turbo/`, `coverage/`, `.nyc_output/`, `.parcel-cache/`.
-- Additive only. Idempotent. Silent outside git repos.
-- Signature list is hard-coded in `gitignore-autoupdate.py` — edit the `SIGNATURES` dict to extend.
-- Debug: `GITIGNORE_AUTOUPDATE_LOG=1` → `gitignore-autoupdate.log`.
+### 2. open-brain-sweep (UserPromptSubmit)
+
+Reminds Claude to sweep the conversation into Open Brain when context is about to be lost: on `/compact`, and as a fallback once a thread passes `OPENBRAIN_SWEEP_THRESHOLD` tokens (default 300,000, then every `OPENBRAIN_SWEEP_STEP`), when it also suggests `/handoff`. The primary sweep point is the task boundary: `/handoff`. Log: `openbrain-sweep.log`.
 
 ### 3. lint-on-write (PostToolUse / Write | Edit)
 
@@ -136,6 +174,8 @@ After Claude writes or edits a file, runs the relevant linters. Surfaces finding
 - Debug: `LINT_ON_WRITE_LOG=1` → `lint-on-write.log`.
 
 ### 4. tdd-guard (PreToolUse / Write | Edit)
+
+> Superseded by the scaffold's `test-tamper` git hook (commit-msg + CI), which binds every agent and also catches deleted tests, changed tolerances and edited fixtures. Retire this hook once every repo has synced the standards v1 lefthook config (#11).
 
 Blocks edits that introduce test-skip/disable patterns or empty out a test file. Addresses the "agent skips the failing test instead of fixing the source" failure mode.
 
@@ -173,6 +213,8 @@ Debug: `TDD_GUARD_LOG=1` → `tdd-guard.log`.
 ## Slash commands
 
 Versioned sources live in `user/commands/`; installed at user level (`~/.claude/commands/`) via `install.sh`, so they work in every project:
+
+- **`/handoff`** — the task-boundary ritual: rewrite the repo's status note so it is current, sweep Open Brain, and hand over to a fresh thread with a ready-to-paste prompt. Replaces "compact at 50–70%".
 
 - **`/spec-interview`** — structured NLSpec interview. Requires prodkit at `~/dev/prodkit/`. Three depth tiers (Quick / Standard / Deep). Produces `<name>.nlspec.{md,rationale.md,index.md,audit.md}`.
 - **`/spec-audit`** — standalone completeness audit against any existing NLSpec. Writes `<name>.nlspec.audit.md`. Read-only; doesn't modify the spec.
@@ -214,14 +256,22 @@ The global hooks and user-level slash commands already apply. To opt into the li
 2. Copy `templates/config/.markdownlint.json` and `templates/config/.markdownlintignore` to the project root to enable markdownlint. Without the ignore file, markdownlint fails on `CHANGELOG.md` the first time release-please writes one.
 3. (Optional) Copy `templates/claude/settings.json` to `.claude/settings.json` for baseline permissions.
 
+To adopt the standards v1 contract (the manual port for an existing repo):
+
+1. Copy `templates/AGENTS.md` to the repo root. If the repo already has an `AGENTS.md`, merge: shared rules come from the template, and anything project-specific moves to `plinth/deviations.md`.
+2. Make `CLAUDE.md` start with `@AGENTS.md` (after the title and one-line description) and cut it down to project specifics: what the project is, branching model and PR target, test command, coverage floor, current state. Rules that duplicate `AGENTS.md` go.
+3. Copy `templates/plinth/deviations.md`, `STANDARDS_VERSION` and `test-audit-log.md` into `plinth/`, and record any existing project-specific rules as deviations.
+
 To opt into the git workflow bundle:
 
-1. Copy `templates/lefthook.yml`, `templates/gitmessage` → `.gitmessage`, and `templates/github/` → `.github/` into the project.
-2. `chmod +x .github/hooks/*.sh .github/setup-github.sh`.
+1. Copy `templates/lefthook.yml`, `templates/gitmessage` → `.gitmessage`, and `templates/github/` → `.github/` into the project, plus the review configs (`templates/config/.coderabbit.yaml` → `.coderabbit.yaml`, `templates/config/greptile.json` → `.greptile/config.json`).
+   - Apply the standard labels with `bash tools/apply_labels.sh [--dry-run] owner/repo` (from this repo). It creates or updates labels, renames case variants such as `Not4AI` → `NOT4AI`, standardizes colors and descriptions, and never deletes a repo's own labels.
+   - **Before running the new `setup-github.sh` on an existing repo:** pin its workflows to SHAs (`tools/pin_actions.py`; enforcement is skipped until they are), and if its release-please runs on the default token, note that the script leaves "Actions can create PRs" alone so release PRs keep working.
+2. `chmod +x .github/hooks/*.sh .github/hooks/*.py .github/setup-github.sh`.
 3. `git config commit.template .gitmessage` and `lefthook install`.
 4. After first push: `bash .github/setup-github.sh` (add `--trunk-only` if no `develop` branch).
 
-The gitignore-autoupdate and tdd-guard hooks need no per-project setup — they fire on any git repo.
+The tdd-guard hook needs no per-project setup — it fires on any git repo.
 
 ---
 
@@ -231,8 +281,8 @@ The gitignore-autoupdate and tdd-guard hooks need no per-project setup — they 
 - **A hook is firing too aggressively:** enable the log env var (see each hook's section), reproduce, read the log, adjust config or patterns.
 - **cspell/markdownlint not running:** confirm `cspell` / `markdownlint` are on PATH (`pnpm list -g`). Confirm the project has `cspell.json` / `.markdownlint.json` at the repo root.
 - **tdd-guard blocked a legitimate skip:** add the `tdd-guard: allow-skip` marker in the same edit, with a stated reason.
-- **compound-approver isn't approving something simple:** the hook is conservative by design. Add the command to `safe_commands` (unconditional) or `safe_with_arg_check` (gated by flag inspection) in the config JSON.
-- **lefthook hooks failing with "command not found" on Windows:** confirm `LEFTHOOK_BIN` is set in `~/.bash_profile` (see Prerequisites). Without it, the bash shim pnpm installs can't be located by the generated hook scripts.
+- **merge-guard prompted for something harmless:** expected when the command text merely mentions a guarded phrase (e.g. in a commit message). Approve it. If a pattern prompts on real everyday work, narrow it in `merge-guard.py` and add the case to `tools/check_merge_guard.py`.
+- **A commit printed `Can't find lefthook in PATH`:** the lefthook hooks did **not** run. `LEFTHOOK_BIN` is missing from that environment (see Prerequisites).
 - **`setup-github.sh` fails with 404 / "resource not accessible":** the repo must exist on GitHub and you must be authenticated. `gh repo view` to confirm, then `gh auth status`.
 - **Pre-commit hook refuses a legitimate commit on `main`:** for a freshly-scaffolded repo, the first commit is made by the scaffold script *before* `lefthook install` runs, so the initial commit goes through. After that, use feature branches.
 
@@ -248,7 +298,8 @@ The gitignore-autoupdate and tdd-guard hooks need no per-project setup — they 
   templates/                   # what the scaffold copies
     config/                    # .editorconfig, .gitignore, cspell.json, .markdownlint.json, .markdownlintignore
     claude/                    # settings.json + commands/spec-*.md
-    plinth/                    # bootstrap-language.md
+    AGENTS.md                  # the shared working contract (standards v1), copied to every project root
+    plinth/                    # bootstrap-language.md, deviations.md, STANDARDS_VERSION, test-audit-log.md
     features/                  # Gherkin scaffold — README.md + example.feature
     nlspec/                    # tiered NLSpec templates
     coding-standards/          # binding standards docs copied by /bootstrap-<lang> commands
@@ -263,15 +314,17 @@ The gitignore-autoupdate and tdd-guard hooks need no per-project setup — they 
     github/
       workflows/
         ci.yml                     # path-filtered lint + test + audit + aggregate gate
-        audit.yml                  # reusable dependency-advisory workflow (daily self-schedule)
-        dependabot-auto-merge.yml  # auto-squash-merges patch updates
+        audit.yml                  # reusable dependency-advisory workflow
+        audit-nightly.yml          # daily audit; opens/updates/closes a `security` issue
+        dependabot-auto-merge.yml  # auto-squash-merges green patch/minor updates
         release-please.yml         # opens/maintains a release PR from commits
       ISSUE_TEMPLATE/              # structured bug / enhancement / docs forms
       PULL_REQUEST_TEMPLATE.md
-      dependabot.yml               # monthly grouped update schedule per ecosystem
+      dependabot.yml               # monthly grouped updates, 3-day cooldown
       release-please-config.json   # release-please config (release-type, changelog sections)
       .release-please-manifest.json  # tracks current version (starts at 0.0.0)
-      setup-github.sh              # one-shot branch protection + labels + merge-strategy setup
+      setup-github.sh              # repo settings: protection, labels, supply chain, security (re-runnable; --dry-run)
+      labels.json                  # the standard label set
       hooks/                       # scripts referenced from lefthook.yml
         no-commit-on-protected.sh
         conventional-commits.sh
@@ -286,23 +339,30 @@ The gitignore-autoupdate and tdd-guard hooks need no per-project setup — they 
       bootstrap-typescript.md
       bootstrap-nextjs.md
       bootstrap-tauri.md
+      handoff.md
+    agents/                    # user-level agents: scout, implementer, reviewer, deep
     hooks/
-      compound-approver.py
-      compound-approver-config.json
-      gitignore-autoupdate.py
+      merge-guard.py
+      open-brain-sweep.py
       lint-on-write.py
       tdd-guard.py
+    CLAUDE.md                  # global instructions -> ~/.claude/CLAUDE.md
+    settings.json              # managed settings fragment, merged into ~/.claude/settings.json
+    mcp-servers.json           # pinned user-scope MCP servers
+    retired.txt                # files install.sh deletes from ~/.claude/
   tools/
-    benchmark_hook.py          # measures compound-approver approval rate after config changes
+    install_user_env.py        # settings merge, MCP pins, retirement (called by install.sh)
+    check_merge_guard.py       # merge-guard regression checks
+    check_tdd_guard.py         # tdd-guard regression checks
+    pin_actions.py             # pins `uses:` to SHAs of the newest release >= 3 days old
 
 ~/.claude/
-  settings.json                # hooks + permissions REGISTERED here (not managed by install.sh)
-  commands/                    # live copies — synced from user/commands/
-  hooks/                       # live copies — synced from user/hooks/ (+ *.log debug output)
+  settings.json                # managed keys merged from user/settings.json; the rest is Claude Code's
+  CLAUDE.md                    # installed from user/CLAUDE.md
+  commands/ agents/ hooks/     # live copies — synced from user/ (+ hook *.log output)
 
 ~/dev/prodkit/                  # optional — required for /spec-interview
 ~/dev/claude_research/permissions-mastery/
-  bash_commands.json           # 10,143 historical commands for benchmarking compound-approver
   interrogating-cc-logs.md     # notes on session-log schema
 ```
 
@@ -315,9 +375,6 @@ Items from the new-project checklist and related automation ideas that have not 
 ### Hook / permissions
 
 - **Red-before-green hook** — PostToolUse captures test-runner output, PreToolUse on source Write/Edit requires a recent failing test. v2 of the TDD enforcement story.
-- **compound-approver v2 — `$(...)` subshell unwrap** — would lift approval rate +1.4%. Parser-level change.
-- **Investigate the 162 `<untokenizable>` commands** in the benchmark log for cheap wins.
-- **Adjacency-attack closure on plain-safe first tokens** (e.g. `ls ;rm -rf /` past the shlex-splittable boundary). Would need a real shell parser.
 
 ### Scaffold / per-language
 
