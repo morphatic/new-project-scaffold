@@ -49,7 +49,12 @@
     "geocoder",
     "xdescribe",
     "xfail",
-    "skipif"
+    "skipif",
+    "argjson",
+    "gsub",
+    "rtype",
+    "tostring",
+    "elif"
   ],
   "flagWords": [],
   "ignorePaths": [

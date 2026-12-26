@@ -88,11 +88,22 @@ if [[ $FORCE -eq 0 ]]; then
     exit 1
   fi
   # Existing git repo check.
-  if [[ -d "$TARGET_DIR/.git" ]]; then
+  if [[ -e "$TARGET_DIR/.git" ]]; then
     echo "new-project: target folder is already a git repo: $TARGET_DIR" >&2
     echo "Re-run with --force to scaffold anyway." >&2
     exit 1
   fi
+fi
+
+# --force into an existing repo: refuse a detached HEAD before writing
+# anything. The scaffold commit would land on no branch and be effectively
+# lost after the next checkout (#6 review).
+if [[ -e "$TARGET_DIR/.git" ]] \
+  && git -C "$TARGET_DIR" rev-parse --verify --quiet HEAD >/dev/null \
+  && ! git -C "$TARGET_DIR" symbolic-ref --quiet HEAD >/dev/null; then
+  echo "new-project: $TARGET_DIR has a detached HEAD." >&2
+  echo "Check out a branch first (e.g. 'git switch main'), then re-run." >&2
+  exit 1
 fi
 
 # --- description prompt --------------------------------------------------
@@ -198,6 +209,18 @@ cp -r "$TEMPLATES_DIR/github" "$TARGET_DIR/.github"
 chmod +x "$TARGET_DIR/.github/setup-github.sh" 2>/dev/null || true
 chmod +x "$TARGET_DIR/.github/hooks/"*.sh 2>/dev/null || true
 
+# Pin every action to the newest release that is at least 3 days old, so a
+# fresh repo doesn't open to a wall of Dependabot bump PRs (#7). The
+# templates already carry SHA pins from the last refresh; this only moves
+# them forward. Offline or without `gh`, the template pins stay as they are.
+PYTHON_BIN="$(command -v python3 || command -v python || true)"
+if [[ -n "$PYTHON_BIN" ]] && command -v gh >/dev/null 2>&1; then
+  echo "Pinning GitHub Actions to current releases ..."
+  "$PYTHON_BIN" "$SCRIPT_DIR/tools/pin_actions.py" --same-major "$TARGET_DIR/.github/workflows/"*.yml >/dev/null || true
+else
+  echo "  ⚠ python3 or gh not found: action pins left at the template's versions."
+fi
+
 # --- generate CLAUDE.md and plinth/README.md -----------------------------
 
 if [[ "$WITH_STAGING" == "yes" ]]; then
@@ -272,17 +295,55 @@ EOF
 
 # --- git init + initial commit + lefthook ------------------------------
 
+TARGET_BRANCH="main"
+[[ "$WITH_STAGING" == "yes" ]] && TARGET_BRANCH="develop"
+
+# On the --force path into an existing repo, record what was there before, so
+# the summary can say what the scaffold did and did not touch.
+ORIG_BRANCH=""     # branch checked out before scaffolding (only if it had commits)
+TARGET_EXISTED=0   # whether $TARGET_BRANCH existed locally or on origin
+if [[ -e "$TARGET_DIR/.git" ]]; then
+  if git -C "$TARGET_DIR" rev-parse --verify --quiet HEAD >/dev/null; then
+    ORIG_BRANCH="$(git -C "$TARGET_DIR" symbolic-ref --quiet --short HEAD || true)"
+  fi
+  if git -C "$TARGET_DIR" rev-parse --verify --quiet "refs/heads/$TARGET_BRANCH" >/dev/null \
+    || git -C "$TARGET_DIR" rev-parse --verify --quiet "refs/remotes/origin/$TARGET_BRANCH" >/dev/null; then
+    TARGET_EXISTED=1
+  fi
+fi
+
 (
   cd "$TARGET_DIR"
   # Pin the initial branch to `main` regardless of the user's
   # `init.defaultBranch` global config. We conditionally create `develop` below.
-  git init --quiet --initial-branch=main
+  #
+  # `--initial-branch` is honoured only when git actually creates the repo; on
+  # a re-init (the --force path into an existing repo) git ignores it with a
+  # warning. So only pass it for a fresh repo. (`-e`, not `-d`: in a linked
+  # worktree `.git` is a file.) For an existing repo with no branches at all
+  # (a bare `git init` that created an unborn `develop`), point HEAD at `main`
+  # by hand. An orphan checkout in a repo that already has branches is left
+  # alone: pointing it at an existing `main` would move that branch.
+  if [[ -e .git ]]; then
+    git init --quiet
+    if [[ -z "$(git for-each-ref --count=1 refs/heads)" ]]; then
+      git symbolic-ref HEAD refs/heads/main
+    fi
+  else
+    git init --quiet --initial-branch=main
+  fi
   git config commit.template .gitmessage
 
   # Initial commit before installing hooks so we don't trip the
   # no-commit-on-protected-branch guard on the scaffold commit itself.
+  # --no-verify covers the --force path, where an existing repo may already
+  # have hooks installed (e.g. a re-scaffold).
+  #
+  # On the --force path into a repo that already has commits, this lands as a
+  # second commit on whatever branch is checked out. That is deliberate: the
+  # scaffold never rewrites history it did not create (#6).
   git add .
-  git commit --quiet -m "chore: initial project structure
+  git commit --quiet --no-verify -m "chore: initial project structure
 
 Scaffolded via new-project. Includes plinth/ with empty NLSpec tier
 templates, features/ Gherkin scaffold, baseline config (.editorconfig,
@@ -298,23 +359,68 @@ and a project-specific CLAUDE.md that imports it."
     echo "     Then run: lefthook install"
   fi
 
+  # Normalize the branch topology. The fresh-repo path is simple: the
+  # commit above is on `main`, `develop` (if wanted) is created beside it, and
+  # we switch to it so the user's next commit lands on the integration branch.
+  #
+  # The --force-into-an-existing-repo path (#6) may start on any branch, with
+  # or without `main`/`develop` already present. Rules, so nothing the user
+  # already had is lost:
+  #   - never rename or move an existing branch;
+  #   - create `main` only if missing, at the scaffold commit, and `develop`
+  #     only if missing, from `main` (it is always forked from `main`);
+  #   - a branch missing locally but present on `origin` (a clone checked out
+  #     on another branch) is created tracking `origin/<name>`, never at the
+  #     scaffold commit, so it cannot split off from its remote;
+  #   - switch to the target branch only if it contains the scaffold commit,
+  #     otherwise stay put and say so (see the summary below).
+  ensure_branch() { # <name> <start-point if neither local nor on origin>
+    local name="$1" start="$2"
+    git rev-parse --verify --quiet "refs/heads/$name" >/dev/null && return 0
+    if git rev-parse --verify --quiet "refs/remotes/origin/$name" >/dev/null; then
+      git branch --quiet --track "$name" "origin/$name"
+    else
+      git branch "$name" "$start"
+    fi
+  }
+  ensure_branch main HEAD
   if [[ "$WITH_STAGING" == "yes" ]]; then
-    # Create develop as a sibling of main at the same commit; switch to it so
-    # the user's next commit lands on develop (the integration branch).
-    git branch develop
-    git checkout --quiet develop
+    ensure_branch develop refs/heads/main
+  fi
+  if git merge-base --is-ancestor HEAD "refs/heads/$TARGET_BRANCH"; then
+    git checkout --quiet "$TARGET_BRANCH"
   fi
 )
 
 # --- done ---------------------------------------------------------------
 
+CURRENT_BRANCH="$(git -C "$TARGET_DIR" symbolic-ref --quiet --short HEAD || echo '(detached)')"
+
 echo ""
 echo "Done. $PROJECT_SLUG scaffolded."
 echo ""
 if [[ "$WITH_STAGING" == "yes" ]]; then
-  echo "Branching: two-tier (main + develop). Current branch: develop."
+  echo "Branching: two-tier (main + develop). Current branch: $CURRENT_BRANCH."
 else
-  echo "Branching: trunk-based (main only). Current branch: main."
+  echo "Branching: trunk-based (main only). Current branch: $CURRENT_BRANCH."
+  if git -C "$TARGET_DIR" rev-parse --verify --quiet refs/heads/develop >/dev/null; then
+    echo "  ⚠ A 'develop' branch already existed and was left in place. Trunk-based"
+    echo "     projects don't use it; delete it once nothing depends on it."
+  fi
+fi
+if [[ "$CURRENT_BRANCH" != "$TARGET_BRANCH" ]]; then
+  echo "  ⚠ The scaffold commit is on '$CURRENT_BRANCH', not '$TARGET_BRANCH'."
+  if [[ $TARGET_EXISTED -eq 1 ]]; then
+    echo "     The existing '$TARGET_BRANCH' branch does not contain it and was left untouched."
+  else
+    echo "     '$TARGET_BRANCH' was created from 'main', which does not contain it."
+  fi
+  echo "     Bring it across with a PR from '$CURRENT_BRANCH' into '$TARGET_BRANCH'."
+fi
+if [[ -n "$ORIG_BRANCH" && "$ORIG_BRANCH" != "$CURRENT_BRANCH" \
+  && "$ORIG_BRANCH" != "main" && "$ORIG_BRANCH" != "develop" ]]; then
+  echo "  ⚠ The scaffold commit is also on '$ORIG_BRANCH', the branch you started on,"
+  echo "     which was left in place. Delete it if it duplicates '$TARGET_BRANCH'."
 fi
 echo ""
 echo "Next steps:"
