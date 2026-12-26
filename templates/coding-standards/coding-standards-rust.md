@@ -72,7 +72,7 @@ Do NOT enable `clippy::nursery` or `clippy::restriction` as groups; cherry-pick 
 
 ## Formatting (`rustfmt.toml`)
 
-```
+```toml
 edition = "2024"
 style_edition = "2024"
 max_width = 100

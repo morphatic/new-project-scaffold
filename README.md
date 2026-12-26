@@ -98,7 +98,7 @@ What you get:
 - `.github/workflows/ci.yml` — compute-budget CI (pattern ported from heliotrek): a `changes` path-filter job gates `test` and `audit` so pushes only run jobs whose inputs could have changed; `lint` always runs; a weekly full-matrix schedule + `workflow_dispatch` keep the filters honest; every job carries `timeout-minutes`; the `CI (required check)` aggregate accepts success-or-skipped via `jq`. Test job has commented per-language templates to uncomment.
 - `.github/workflows/audit.yml` — reusable dependency-advisory workflow, called from ci.yml when the dependency graph changes, so PRs that change dependencies stay gated by it. Ecosystem steps activate automatically when a lockfile appears.
 - `.github/workflows/audit-nightly.yml` — runs `audit.yml` daily against the default branch. A failure **opens or updates one `security` issue** (and a later clean run closes it) instead of failing anyone's PR: a new advisory must not block unrelated PRs, including the Dependabot PRs that would fix it (standards v1).
-- `.github/PULL_REQUEST_TEMPLATE.md` — What / Why / Testing / Spec impact / Checklist.
+- `.github/PULL_REQUEST_TEMPLATE.md` — What / Why / Testing (with "protects X; would fail if Y" per new test, local checks, mutation result, manual-test steps) / Spec impact / Review (level + rubric line, external-review findings log) / Checklist.
 - `.github/ISSUE_TEMPLATE/` — structured bug / enhancement / docs forms (intent, acceptance criteria, spec anchor, visible-UI flag).
 - `.github/dependabot.yml` — monthly, minor+patch grouped into one PR per ecosystem (majors individual), with a **3-day `cooldown`** on every ecosystem (security updates are exempt); npm/cargo/pip blocks commented and ready to enable.
 - `.github/workflows/dependabot-auto-merge.yml` — auto-enables squash-merge on Dependabot **patch and minor** PRs; GitHub merges only once required checks pass. The one standing exception to "never merge without Morgan's approval".
@@ -108,7 +108,11 @@ What you get:
   - A commented `publish` job shows the standards v1 shape for publishing: an approval environment, OIDC trusted publishing, no caches and a pinned npm.
   - **`separate-pull-requests` must stay `true`, and do not add a `pull-request-title-pattern`.** Either one makes a merged release PR silently do nothing — no tag, no release, no publish — on a green workflow run, and then wedge every later release until a tag is created by hand. `separate-pull-requests: false` enables release-please's Merge plugin, which rebuilds the release PR on a branch with no component segment; on merge the component mismatches and `buildRelease()` bare-returns. With one package, `true` still produces exactly one PR. The `lint` job enforces both rules, so the mistake fails on the PR that introduces it rather than at release time.
 - `.github/setup-github.sh` — one-shot GitHub config: squash-merge only, auto-delete branches, standard labels (`priority:*`, `NOT4AI`), branch protection on `main` (+ `develop` when two-tier), required status check = `CI (required check)`, `enforce_admins: true`.
-- `CLAUDE.md` — pointer into `plinth/`, plus git-workflow, PR-workflow (never merge without explicit approval; manual-test steps + wait), external-service (no silent provider swaps; aesthetics is Morgan's call) and hard TDD discipline rules (tests-first; never skip/disable; never edit a test to make it pass; done means the full suite passes).
+- `AGENTS.md` — **the shared working contract** (standards v1, #9), identical in every repo and read natively by Codex: planning and check-ins, merge/release/deploy approval, cross-repo rules, git and CI-cost rules, supply chain, secrets, the eight-point "meaningful test" bar and test-audit process, code-review levels, model routing and `/handoff`. Synced from `templates/AGENTS.md`; never edited in a project.
+- `CLAUDE.md` — imports `@AGENTS.md`, then holds only project specifics: what the project is, `plinth/` pointers, its branching model and PR target, its test command and coverage floor, and the **current state** section that `/handoff` keeps current.
+- `plinth/deviations.md` — where a project records a deliberate exception to (or project-specific addition to) the standards. A listed deviation is a decision, not drift.
+- `plinth/STANDARDS_VERSION` — the standards version this project was synced to (`templates/plinth/STANDARDS_VERSION`).
+- `plinth/test-audit-log.md` — the test-audit process and the log of removal decisions, accepted and rejected.
 - Initial git commit on `main`, then a switch to `develop` (if two-tier). Lefthook installed.
 
 Next:
@@ -227,6 +231,12 @@ The global hooks and user-level slash commands already apply. To opt into the li
 2. Copy `templates/config/.markdownlint.json` and `templates/config/.markdownlintignore` to the project root to enable markdownlint. Without the ignore file, markdownlint fails on `CHANGELOG.md` the first time release-please writes one.
 3. (Optional) Copy `templates/claude/settings.json` to `.claude/settings.json` for baseline permissions.
 
+To adopt the standards v1 contract (the manual port for an existing repo):
+
+1. Copy `templates/AGENTS.md` to the repo root. If the repo already has an `AGENTS.md`, merge: shared rules come from the template, and anything project-specific moves to `plinth/deviations.md`.
+2. Make `CLAUDE.md` start with `@AGENTS.md` (after the title and one-line description) and cut it down to project specifics: what the project is, branching model and PR target, test command, coverage floor, current state. Rules that duplicate `AGENTS.md` go.
+3. Copy `templates/plinth/deviations.md`, `STANDARDS_VERSION` and `test-audit-log.md` into `plinth/`, and record any existing project-specific rules as deviations.
+
 To opt into the git workflow bundle:
 
 1. Copy `templates/lefthook.yml`, `templates/gitmessage` → `.gitmessage`, and `templates/github/` → `.github/` into the project.
@@ -261,7 +271,8 @@ The tdd-guard hook needs no per-project setup — it fires on any git repo.
   templates/                   # what the scaffold copies
     config/                    # .editorconfig, .gitignore, cspell.json, .markdownlint.json, .markdownlintignore
     claude/                    # settings.json + commands/spec-*.md
-    plinth/                    # bootstrap-language.md
+    AGENTS.md                  # the shared working contract (standards v1), copied to every project root
+    plinth/                    # bootstrap-language.md, deviations.md, STANDARDS_VERSION, test-audit-log.md
     features/                  # Gherkin scaffold — README.md + example.feature
     nlspec/                    # tiered NLSpec templates
     coding-standards/          # binding standards docs copied by /bootstrap-<lang> commands
