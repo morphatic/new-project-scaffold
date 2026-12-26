@@ -15,7 +15,7 @@ This command does NOT install any language-specific tooling into any package. It
 ## Step 0 — Preconditions
 
 1. A tiered NLSpec exists at `plinth/specs/*.nlspec.md`. If not, stop and tell the user to run `/spec-quick` first.
-2. No workspace markers already at repo root (check: `pnpm-workspace.yaml`, root `package.json` with `"workspaces"`, root `Cargo.toml` with `[workspace]`). If any exist, the repo is already a workspace — stop and tell the user this command is idempotent-ish but assumes a fresh repo; running it over an existing workspace would overwrite shared config. Proceed only on explicit confirmation.
+2. No workspace markers already at repo root (check: `pnpm-workspace.yaml` with a `packages:` key, root `package.json` with `"workspaces"`, root `Cargo.toml` with `[workspace]`). If any exist, the repo is already a workspace — stop and tell the user this command is idempotent-ish but assumes a fresh repo; running it over an existing workspace would overwrite shared config. Proceed only on explicit confirmation.
 3. No root-level `package.json` or `Cargo.toml` from a previous single-app bootstrap. If present, stop and ask the user whether to migrate (move existing code into a subpackage) or abort.
 
 ## Step 1 — Identify components from the NLSpec
@@ -61,6 +61,10 @@ Do NOT create the per-component directories yet — the per-language bootstraps 
 packages:
   - 'apps/*'
   - 'packages/*'
+
+# Release-age delay (standards v1): never install a release younger than
+# 3 days. Must live here, not in .npmrc: pnpm 11+ ignores it there.
+minimumReleaseAge: 4320
 ```
 
 Omit `packages/*` if the layout won't include a `packages/` directory.
@@ -122,6 +126,7 @@ Omit `[workspace]` entirely if the NLSpec has zero Rust components. But if Rust 
 ```
 
 Look up current versions of prettier, cspell, markdownlint-cli. Set `packageManager` to the pnpm version the user has installed (run `pnpm -v`).
+
 
 Then run `pnpm install` at the root so the lockfile is created and shared dev deps are available.
 
@@ -220,11 +225,9 @@ jobs:
     name: lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
