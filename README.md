@@ -241,7 +241,7 @@ The standards live here; each project carries copies. `templates/standards-manif
 | `merge-words` | `cspell.json` | the standard's spelling words are added to the project's list |
 | `review` | `ci.yml`, `lefthook.yml`, the other workflows, `dependabot.yml`, `release-please-config.json` | never written; reported only when **the standard changed** since the project last synced, as a diff of that change |
 
-A project's `plinth/standards.lock` records which version of each template it was last reconciled with, so a project's own customizations of `review` files aren't reported as drift — only the standard's later changes are.
+A project's `plinth/standards.lock` records which version of each template it was last reconciled with, so a project's own customizations of `review` files aren't reported as drift — only the standard's later changes are. `new-project` writes it at scaffold time, so a new project starts in sync (its action pins included); an existing repo gets one from its first `mark-synced`.
 
 - **Check** (read-only; the weekday digest runs it and files a `standards-sync` issue — it never changes a repo): `python3 tools/standards_sync.py check <project-dir> [--json]`. Exit 0 = current, 1 = behind, 2 = error.
 - **Sync** from a thread opened in that project: `/standards-sync` — updates this checkout, runs `apply`, walks through the hand merges, then `mark-synced` (which writes the lock and `plinth/STANDARDS_VERSION`, and refuses while anything is unmerged) and opens a `chore/standards-sync` PR.

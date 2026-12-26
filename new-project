@@ -347,6 +347,14 @@ fi
   # On the --force path into a repo that already has commits, this lands as a
   # second commit on whatever branch is checked out. That is deliberate: the
   # scaffold never rewrites history it did not create (#6).
+  # Record the standards this project starts on (plinth/standards.lock), so
+  # its own differences from the templates (the action pins above) aren't
+  # reported as drift by its first standards check. On --force with an
+  # AGENTS.standards.md still to merge this refuses, correctly.
+  if [[ -n "$PYTHON_BIN" ]] && ! "$PYTHON_BIN" "$SCRIPT_DIR/tools/standards_sync.py" mark-synced "$TARGET_DIR" >/dev/null 2>&1; then
+    echo "  ⚠ plinth/standards.lock not written. Once AGENTS.standards.md is merged, run:"
+    echo "     python3 $SCRIPT_DIR/tools/standards_sync.py mark-synced ."
+  fi
   git add .
   # Record the executable bit in git explicitly: on Windows (core.filemode
   # false) chmod doesn't reach the index, and hooks committed as 100644 fail
