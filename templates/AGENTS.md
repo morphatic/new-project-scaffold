@@ -30,7 +30,7 @@ Source of truth: [morphatic/new-project-scaffold#9](https://github.com/morphatic
 
 - **Open PRs freely. Never merge, release, tag, publish or deploy without Morgan's explicit approval for that specific PR or action** — including in auto mode, `/loop` and unattended runs. "Merge approved when CI is green" is approval, provided CI really is green. A "release chain" approval covers the merge, the release PR and the tag together.
 - **Unattended runs may work, push branches and open PRs. Nothing more.**
-- The one standing exception: green Dependabot patch/minor PRs auto-merge (`.github/workflows/dependabot-auto-merge.yml`).
+- The one standing exception: green Dependabot patch/minor PRs auto-merge (`.github/workflows/dependabot-auto-merge.yml`). It covers Dependabot's own changes only: pushing a fix onto a Dependabot branch turns auto-merge off, and the fixed PR needs Morgan's approval like any other.
 - **Routine post-merge cleanup needs no permission:** switch back to the base branch, prune merged branches, confirm the fixed issues are closed.
 - **Release cadence is a judgment call — recommend one.** Pre-1.0, batch breaking changes but don't hoard them.
 - **Keep changelogs accurate before release.** Fix `CHANGELOG.md` on the release branch; never present a release PR you know is incomplete. Never edit a release PR body into a shape release-please can't parse.
@@ -55,7 +55,7 @@ Source of truth: [morphatic/new-project-scaffold#9](https://github.com/morphatic
 - **CI costs money:**
   - Run every check locally first (tests, lint, format, spell, DoD verification), so CI only confirms what is already known.
   - Push a PR only when all of its intended work is done; batch small follow-ups into the next PR. Push rarely, and when you do push, watch CI (`gh pr checks --watch <num>`).
-  - **Docs-only commits (Markdown or `plinth/` only) stay local until code joins them.** No push, no PR.
+  - **Docs-only commits (Markdown only) stay local until code joins them.** No push, no PR. A change to a non-Markdown file under `plinth/` (such as `plinth/coverage-floor`) is pushed like code.
 - **Issues:** agents may file and label issues (type, priority, blocked-by, cross-repo links). An issue is closed only by a merged PR or with Morgan's OK — that includes splitting it into superseding issues.
 - **Status notes are part of the work.** Keeping this repo's "current state" (in `CLAUDE.md` or `plinth/`) current is a standard closing step of every task (`/handoff`), not an afterthought.
 

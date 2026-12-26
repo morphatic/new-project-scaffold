@@ -91,6 +91,15 @@
         ]
       },
       {
+        "matcher": "mcp__.*(merge|Merge).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 {{CLAUDE_DIR}}/hooks/merge-guard.py"
+          }
+        ]
+      },
+      {
         "matcher": "Write|Edit",
         "hooks": [
           {
