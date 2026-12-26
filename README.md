@@ -41,7 +41,8 @@ Installed globally on the machine:
 | `cspell` | Lint hook invokes it when a project has `cspell.json` | `pnpm add -g cspell` |
 | `markdownlint-cli` | Lint hook invokes `markdownlint` when a project has `.markdownlint.json` | `pnpm add -g markdownlint-cli` |
 | `lefthook` | Scaffolded repos use it for pre-commit / commit-msg / pre-push hooks | `pnpm add -g lefthook` |
-| `gh` CLI | `setup-github.sh` applies branch protection, merge strategy, and default-branch settings via `gh api` | `winget install GitHub.cli`, then `gh auth login` |
+| `gh` CLI | `setup-github.sh` applies branch protection, merge strategy, labels, Actions and security settings via `gh api` | `winget install GitHub.cli`, then `gh auth login` |
+| `jq` | `setup-github.sh` and `tools/apply_labels.sh` read `labels.json`; CI guard steps use it too | `winget install jqlang.jq` |
 | `uv` (Python stacks only) | `/bootstrap-python` uses it for environments, dependencies, and interpreter installs | `winget install astral-sh.uv` (or `curl -LsSf https://astral.sh/uv/install.sh \| sh`) |
 | `prodkit` (optional) | `/spec-interview` slash command reads its framework | `git clone https://github.com/ramybarsoum/prodkit ~/dev/prodkit` |
 
@@ -108,7 +109,12 @@ What you get:
   - **A guard step fails the run if a version the manifest records has no tag.** release-please can merge a release PR, report success and tag nothing (morphatic/swephrs#65); the guard turns that silence red. It reads the manifest and tags through the API (the job has no checkout), skips `0.0.0`, and handles multi-package manifests and component tags (`<component>-vX.Y.Z`, with the component taken from the config or the package's own name).
   - A commented `publish` job shows the standards v1 shape for publishing: an approval environment, OIDC trusted publishing, no caches and a pinned npm.
   - **`separate-pull-requests` must stay `true`, and do not add a `pull-request-title-pattern`.** Either one makes a merged release PR silently do nothing — no tag, no release, no publish — on a green workflow run, and then wedge every later release until a tag is created by hand. `separate-pull-requests: false` enables release-please's Merge plugin, which rebuilds the release PR on a branch with no component segment; on merge the component mismatches and `buildRelease()` bare-returns. With one package, `true` still produces exactly one PR. The `lint` job enforces both rules, so the mistake fails on the PR that introduces it rather than at release time.
-- `.github/setup-github.sh` — one-shot GitHub config: squash-merge only, auto-delete branches, standard labels (`priority:*`, `NOT4AI`), branch protection on `main` (+ `develop` when two-tier), required status check = `CI (required check)`, `enforce_admins: true`.
+- `.github/setup-github.sh` — GitHub config, safe to re-run (`--dry-run` shows what would change; `--labels-only` just applies labels):
+  - squash-merge only, auto-delete branches, auto-merge allowed (for Dependabot's green patch/minor PRs);
+  - the standard labels from `.github/labels.json`: type, `priority:*`, `blocked`, `cross-repo`, `NOT4AI`, `review:external`, `maintenance`, `standards-sync`, `standards-v1`;
+  - branch protection on `main` (+ `develop` when two-tier), required status check = `CI (required check)`, `enforce_admins: true`;
+  - **supply chain (standards v1):** actions must be pinned to full SHAs, read-only default `GITHUB_TOKEN`, a ruleset stopping release tags (`v*`, `*-v*`) being deleted or moved, `release` (and, two-tier, `production`) environments requiring your approval, and the free security features (Dependabot alerts and security updates; secret scanning and push protection on public repos only). Each of these is best-effort: one your plan doesn't include is reported and skipped.
+- `.coderabbit.yaml` and `.greptile/config.json` — external (level 2) review, **on request only**, automatic review off. CodeRabbit: the `review:external` label starts a review, or comment `@coderabbitai review`. Greptile: add the label **and** comment `@greptileai` (its docs describe the label as a filter, not a trigger). Only Morgan's PRs are reviewed by Greptile; bot PRs are ignored by CodeRabbit.
 - `AGENTS.md` — **the shared working contract** (standards v1, #9), identical in every repo and read natively by Codex: planning and check-ins, merge/release/deploy approval, cross-repo rules, git and CI-cost rules, supply chain, secrets, the eight-point "meaningful test" bar and test-audit process, code-review levels, model routing and `/handoff`. Synced from `templates/AGENTS.md`; never edited in a project.
 - `CLAUDE.md` — imports `@AGENTS.md`, then holds only project specifics: what the project is, `plinth/` pointers, its branching model and PR target, its test command and coverage floor, and the **current state** section that `/handoff` keeps current.
 - `plinth/deviations.md` — where a project records a deliberate exception to (or project-specific addition to) the standards. A listed deviation is a decision, not drift.
@@ -240,7 +246,9 @@ To adopt the standards v1 contract (the manual port for an existing repo):
 
 To opt into the git workflow bundle:
 
-1. Copy `templates/lefthook.yml`, `templates/gitmessage` → `.gitmessage`, and `templates/github/` → `.github/` into the project.
+1. Copy `templates/lefthook.yml`, `templates/gitmessage` → `.gitmessage`, and `templates/github/` → `.github/` into the project, plus the review configs (`templates/config/.coderabbit.yaml` → `.coderabbit.yaml`, `templates/config/greptile.json` → `.greptile/config.json`).
+   - Apply the standard labels with `bash tools/apply_labels.sh [--dry-run] owner/repo` (from this repo). It creates or updates labels, renames case variants such as `Not4AI` → `NOT4AI`, standardizes colors and descriptions, and never deletes a repo's own labels.
+   - **Before running the new `setup-github.sh` on an existing repo:** pin its workflows to SHAs (`tools/pin_actions.py`; enforcement is skipped until they are), and if its release-please runs on the default token, note that the script leaves "Actions can create PRs" alone so release PRs keep working.
 2. `chmod +x .github/hooks/*.sh .github/hooks/*.py .github/setup-github.sh`.
 3. `git config commit.template .gitmessage` and `lefthook install`.
 4. After first push: `bash .github/setup-github.sh` (add `--trunk-only` if no `develop` branch).
@@ -297,7 +305,8 @@ The tdd-guard hook needs no per-project setup — it fires on any git repo.
       dependabot.yml               # monthly grouped updates, 3-day cooldown
       release-please-config.json   # release-please config (release-type, changelog sections)
       .release-please-manifest.json  # tracks current version (starts at 0.0.0)
-      setup-github.sh              # one-shot branch protection + labels + merge-strategy setup
+      setup-github.sh              # repo settings: protection, labels, supply chain, security (re-runnable; --dry-run)
+      labels.json                  # the standard label set
       hooks/                       # scripts referenced from lefthook.yml
         no-commit-on-protected.sh
         conventional-commits.sh

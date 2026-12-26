@@ -204,6 +204,11 @@ cp "$TEMPLATES_DIR/plinth/STANDARDS_VERSION"     "$TARGET_DIR/plinth/STANDARDS_V
 cp "$TEMPLATES_DIR/plinth/deviations.md"         "$TARGET_DIR/plinth/deviations.md"
 cp "$TEMPLATES_DIR/plinth/test-audit-log.md"     "$TARGET_DIR/plinth/test-audit-log.md"
 
+# External review configs (level 2, on request only): CodeRabbit and Greptile.
+cp "$TEMPLATES_DIR/config/.coderabbit.yaml" "$TARGET_DIR/.coderabbit.yaml"
+mkdir -p "$TARGET_DIR/.greptile"
+cp "$TEMPLATES_DIR/config/greptile.json"    "$TARGET_DIR/.greptile/config.json"
+
 # .github/ (workflows, PR template, setup script, lefthook scripts).
 cp -r "$TEMPLATES_DIR/github" "$TARGET_DIR/.github"
 chmod +x "$TARGET_DIR/.github/setup-github.sh" 2>/dev/null || true
