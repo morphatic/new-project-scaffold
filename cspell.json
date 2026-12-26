@@ -6,6 +6,8 @@
     "NLSpec",
     "NLSpecs",
     "plinth",
+    "worktree",
+    "worktrees",
     "cspell",
     "markdownlint",
     "lefthook",
