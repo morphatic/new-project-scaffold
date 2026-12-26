@@ -30,7 +30,7 @@ Source of truth: [morphatic/new-project-scaffold#9](https://github.com/morphatic
 
 - **Open PRs freely. Never merge, release, tag, publish or deploy without Morgan's explicit approval for that specific PR or action** — including in auto mode, `/loop` and unattended runs. "Merge approved when CI is green" is approval, provided CI really is green. A "release chain" approval covers the merge, the release PR and the tag together.
 - **Unattended runs may work, push branches and open PRs. Nothing more.**
-- The one standing exception: green Dependabot patch/minor PRs auto-merge (`.github/workflows/dependabot-auto-merge.yml`).
+- The one standing exception: green Dependabot patch/minor PRs auto-merge (`.github/workflows/dependabot-auto-merge.yml`). It covers Dependabot's own changes only: pushing a fix onto a Dependabot branch turns auto-merge off, and the fixed PR needs Morgan's approval like any other.
 - **Routine post-merge cleanup needs no permission:** switch back to the base branch, prune merged branches, confirm the fixed issues are closed.
 - **Release cadence is a judgment call — recommend one.** Pre-1.0, batch breaking changes but don't hoard them.
 - **Keep changelogs accurate before release.** Fix `CHANGELOG.md` on the release branch; never present a release PR you know is incomplete. Never edit a release PR body into a shape release-please can't parse.
