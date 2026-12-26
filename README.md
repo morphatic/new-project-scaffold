@@ -147,16 +147,21 @@ These hooks bind Claude Code only. For every agent and human, each scaffolded pr
 
 Retired in standards v1 (#11): **compound-approver** (its "safe" list approved `cd x && gh pr merge N`; auto mode does the job it was built for) and **gitignore-autoupdate** (never fired in a real repo; every scaffolded repo ships a complete `.gitignore`).
 
-### 1. merge-guard (PreToolUse / Bash)
+### 1. merge-guard (PreToolUse / Bash and MCP merge tools)
 
 Makes Claude **ask** before it merges, releases, tags, publishes or deploys: the standing rule that each of those needs Morgan's explicit approval for that specific action, in every mode, including auto mode and unattended runs. It never blocks; it returns `permissionDecision: "ask"`, which sends the call to the permission prompt instead of the auto-mode classifier.
 
-- **Merges:** `gh pr … merge` (including `-R` forms), and `gh api` mutations of merges, refs or releases, plus GraphQL `mergePullRequest`.
+- **Merges:** `gh pr … merge` (including `-R` forms), `gh api` mutations of merges, refs or releases, GraphQL `mergePullRequest`, and MCP merge tools (T3 Code's `pull_request_merge`, a GitHub MCP server's `merge_pull_request`; registered with a second `mcp__.*(merge|Merge).*` matcher).
 - **Releases and workflow runs:** `gh release create|edit|delete|upload`, `gh workflow run`, `gh run rerun`. A workflow may release or deploy, and the hook can't tell which.
 - **Publishes:** `npm|pnpm|yarn|bun|cargo|uv|poetry … publish` (flags allowed in between), `twine upload`.
 - **Deploys:** `wrangler … deploy`, `vercel --prod` / `--target production` / `promote`, `convex deploy`, and any package-manager script whose name contains deploy, release or publish (e.g. `pnpm deploy:worker`).
 - **Pushes:** of tags or anything version-shaped (`v1.2.3`, `core-v0.5.0`), `--mirror`/`--all`, and any push to `main`/`develop`: an explicit refspec, `HEAD`/`@`, or a bare push while one is checked out. The branch is resolved where the push runs: the payload's directory, the last `cd`, or `git -C`. Wrappers such as `bash -c`, `eval`, subshells, `time` and full paths to `git` are seen through. As a last resort, any `git … push` that mentions `main` or `develop` prompts.
 - Loose on purpose: a phrase inside a quoted string (e.g. a commit message mentioning `gh pr merge`) prompts too. A false positive costs one prompt; a false negative costs an unapproved release.
+- **An approval already given counts, for merges.** If the call is a merge and nothing else, and Morgan's latest genuine message clearly approves merging ("merge approved", "ok to merge", "go ahead with the merge", "merge it"), the hook returns `allow` instead of prompting again. No PR number has to match.
+  - Only his most recent message counts. Tool output, `<system-reminder>` text, `<pasted_content>` and messages other agents relay through T3 Code are skipped.
+  - A question or a negation in the same sentence ("ok to merge?", "don't merge yet", "merge approved once CI is green") is not an approval.
+  - One approval covers one merge. The message is recorded as used in `<transcript>.merge-guard-used`, so a second merge in the same turn prompts.
+  - Releases, tags, publishes, deploys, workflow runs, `--admin` merges and stacked merges always prompt, as does a transcript the hook can't read.
 - Checks: `python3 tools/check_merge_guard.py`.
 
 ### 2. open-brain-sweep (UserPromptSubmit)
