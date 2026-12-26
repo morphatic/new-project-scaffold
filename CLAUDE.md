@@ -6,7 +6,7 @@ This is a meta-repo: most files here are **templates consumed by other projects*
 
 - Repo root (`.gitignore`, `cspell.json`, `.github/`, `lefthook.yml`, …) — this repo's own config.
 - `templates/` — what `new-project` copies into freshly scaffolded projects.
-- `user/` — versioned sources for `~/.claude/hooks/` and `~/.claude/commands/`. Editing a file here does nothing until `install.sh` syncs it. Conversely, never hand-edit the live copies in `~/.claude/` — edit here and re-run `bash install.sh`.
+- `user/` — versioned sources for the user-level agent environment in `~/.claude/`: hooks, commands, agents, `CLAUDE.md`, the managed `settings.json` fragment and MCP pins. Editing a file here does nothing until `install.sh` syncs it. Conversely, never hand-edit the live copies in `~/.claude/` — edit here and re-run `bash install.sh`.
 
 ## Working in this project
 
@@ -28,5 +28,5 @@ Branching model: trunk-based (`main` only).
 There is no test suite here (bash script + markdown/YAML templates). The equivalent discipline:
 
 - After changing the `new-project` script or templates, **smoke-test a real scaffold run** in a temp directory (`mkdir /tmp/scaffold-test && cd /tmp/scaffold-test && ~/dev/new-project-scaffold/new-project --desc test --without-staging`) and inspect the output before declaring done.
-- After changing anything in `user/hooks/`, re-run the relevant harness: `python3 tools/benchmark_hook.py` for compound-approver (needs the corpus — see note inside the file), `python3 tools/check_tdd_guard.py` for tdd-guard.
+- After changing anything in `user/hooks/`, re-run the relevant harness: `python3 tools/check_merge_guard.py` for merge-guard, `python3 tools/check_tdd_guard.py` for tdd-guard. After changing `user/settings.json`, `user/mcp-servers.json` or `tools/install_user_env.py`, run `bash install.sh --dry-run` and test the settings merge against a copy (`CLAUDE_CONFIG_DIR=<tmp> python3 tools/install_user_env.py settings`) before installing for real.
 - Workflow YAML changes should be validated with `gh workflow view` after push, or at minimum a YAML parse.
