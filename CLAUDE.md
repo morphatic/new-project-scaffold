@@ -6,11 +6,11 @@ This is a meta-repo: most files here are **templates consumed by other projects*
 
 - Repo root (`.gitignore`, `cspell.json`, `.github/`, `lefthook.yml`, …) — this repo's own config.
 - `templates/` — what `new-project` copies into freshly scaffolded projects.
-- `user/` — versioned sources for `~/.claude/hooks/` and `~/.claude/commands/`. Editing a file here does nothing until `install.sh` syncs it. Conversely, never hand-edit the live copies in `~/.claude/` — edit here and re-run `bash install.sh`.
+- `user/` — versioned sources for the user-level agent environment in `~/.claude/`: hooks, commands, agents, `CLAUDE.md`, the managed `settings.json` fragment and MCP pins. Editing a file here does nothing until `install.sh` syncs it. Conversely, never hand-edit the live copies in `~/.claude/` — edit here and re-run `bash install.sh`.
 
 ## Working in this project
 
-- **`plinth/`** holds agent-facing context: the original design checklist (`plinth/planning/new-project-checklist.md`) and rationale research. Load from here for background on why the scaffold works the way it does.
+- **`plinth/`** holds agent-facing context: the original design checklist (`plinth/planning/new-project-checklist.md`), rationale research, and the quarterly standards-review checklist (`plinth/planning/quarterly-standards-review.md`). Load from here for background on why the scaffold works the way it does.
 - `README.md` is the user-facing documentation for the whole system. Keep it in sync with any behavioral change to the script, templates, hooks, or commands.
 - Template changes only affect **future** scaffolded projects. If a change should also land in existing projects (e.g. heliotrek), say so explicitly in the PR description — it's a manual port.
 
@@ -28,5 +28,6 @@ Branching model: trunk-based (`main` only).
 There is no test suite here (bash script + markdown/YAML templates). The equivalent discipline:
 
 - After changing the `new-project` script or templates, **smoke-test a real scaffold run** in a temp directory (`mkdir /tmp/scaffold-test && cd /tmp/scaffold-test && ~/dev/new-project-scaffold/new-project --desc test --without-staging`) and inspect the output before declaring done.
-- After changing anything in `user/hooks/`, re-run the relevant harness: `python3 tools/benchmark_hook.py` for compound-approver (needs the corpus — see note inside the file), `python3 tools/check_tdd_guard.py` for tdd-guard.
+- After changing anything in `user/hooks/`, re-run the relevant harness: `python3 tools/check_merge_guard.py` for merge-guard, `python3 tools/check_tdd_guard.py` for tdd-guard. After changing `user/settings.json`, `user/mcp-servers.json` or `tools/install_user_env.py`, run `bash install.sh --dry-run` and test the settings merge against a copy (`CLAUDE_CONFIG_DIR=<tmp> python3 tools/install_user_env.py settings`) before installing for real.
+- After changing the scaffold's git gates (`templates/github/hooks/test-tamper.py`, `dod-evidence.py`), run `python3 tools/check_lefthook_gates.py`. Before tightening `test-tamper`, measure its false-positive rate on real history (run it per commit with `--range <sha>^..<sha>` over the last ~60 commits of swephrs, armilla and astrologica); a gate that cries wolf gets bypassed.
 - Workflow YAML changes should be validated with `gh workflow view` after push, or at minimum a YAML parse.
