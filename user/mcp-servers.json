@@ -1,0 +1,10 @@
+{
+  "morphemeris": {
+    "command": "pnpm",
+    "args": ["dlx", "@morphemeris/mcp@0.16.0"]
+  },
+  "convex": {
+    "command": "pnpm",
+    "args": ["dlx", "convex@1.52.0", "mcp", "start", "--disable-tools", "envList,envGet"]
+  }
+}
