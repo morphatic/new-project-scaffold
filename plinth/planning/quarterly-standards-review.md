@@ -31,3 +31,4 @@ Run it from a thread opened in this repo. Next reviews: 2027-03, 2027-06, 2027-0
 | Quarter | Standards version | PR | Notes |
 | --- | --- | --- | --- |
 | 2026-Q4 | 1.0.0 | #10 / #11 | Standards v1 introduced (#9). |
+| 2026-Q4 (off-cycle) | 2.0.0 | #24–#31 | Fixes from the first two syncs (#19–#23). Major because two rules changed meaning: project facts live in the `AGENTS.md` project section instead of `CLAUDE.md`, and session state no longer goes into the repo. |
