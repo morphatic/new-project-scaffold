@@ -4,7 +4,7 @@
 
 This file is what every agent (Claude Code, Codex, any other) loads in every session in Morgan's repos. It has two parts. The shared contract, everything above the project-section marker at the end, is identical in every repo. Below the marker, **This project** holds what is specific to this repo: what it is, its branching model, its test command and coverage floor, decisions already made. `CLAUDE.md` contains only `@AGENTS.md`, so Claude Code and every other agent see the same facts. Any deliberate exception to the shared contract lives in `plinth/deviations.md`; where it and this file disagree, the deviation wins for this repo.
 
-Some steps name Claude Code features (`/handoff`, `/code-review`, `/security-review`, plan mode, Open Brain). Other agents do the equivalent by hand: write the handoff note, ask for a review in a fresh session, and so on. The rules themselves apply to every agent.
+Some steps name Claude Code features (`/handoff`, `/code-review`, `/security-review`, plan mode, Open Brain). Other agents do the equivalent by hand: write the next session's opening prompt, ask for a review in a fresh session, and so on. The rules themselves apply to every agent.
 
 Source of truth: [morphatic/new-project-scaffold#9](https://github.com/morphatic/new-project-scaffold/issues/9) (decision record, 2026-12-20).
 
@@ -57,7 +57,7 @@ Source of truth: [morphatic/new-project-scaffold#9](https://github.com/morphatic
   - Push a PR only when all of its intended work is done; batch small follow-ups into the next PR. Push rarely, and when you do push, watch CI (`gh pr checks --watch <num>`).
   - **Docs-only commits (Markdown only) stay local until code joins them.** No push, no PR. A change to a non-Markdown file under `plinth/` (such as `plinth/coverage-floor`) is pushed like code.
 - **Issues:** agents may file and label issues (type, priority, blocked-by, cross-repo links). An issue is closed only by a merged PR or with Morgan's OK — that includes splitting it into superseding issues.
-- **Status notes are part of the work.** Keeping this repo's "current state" (in `CLAUDE.md` or `plinth/`) current is a standard closing step of every task (`/handoff`), not an afterthought.
+- **No session state in the repo.** Keep the issues and the **This project** section of this file current: open questions go to GitHub issues, lasting facts and decisions below the project-section marker. What's in flight and what's next travels only in the next thread's opening prompt (`/handoff`). It is never written into `CLAUDE.md`, this file or `plinth/`.
 
 ## Dependencies and supply chain
 
@@ -112,7 +112,7 @@ Each new test's PR states **"protects X; would fail if Y"**.
 ## Agents, models and context
 
 - **Model routing:** main threads run Opus at medium effort, higher for hard bugs and migrations. User-level agents: `scout` (Haiku; research, lookups), `implementer` (Sonnet; well-scoped edits in a worktree), `reviewer` (Opus high; read-only), `deep` (Fable; ambiguous or multi-hour work).
-- **At each task boundary, run `/handoff`:** a current handoff note in the status file, an Open Brain sweep, then a fresh thread. Compaction is the fallback; use a 1M context window only for long autonomous runs.
+- **At each task boundary, run `/handoff`:** route what's lasting (issues, the project section), sweep Open Brain, then launch a fresh thread whose opening prompt carries the session state. Compaction is the fallback; use a 1M context window only for long autonomous runs.
 - **Parallel work:** one git worktree per extra thread in the same repo.
 
 ## Tooling

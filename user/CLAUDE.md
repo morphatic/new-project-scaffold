@@ -26,7 +26,7 @@ At the start of substantive work in any project, run `mcp__open-brain__search_th
 
 ### At each task boundary — handoff, sweep, fresh thread
 
-When a unit of work is done (or before switching to unrelated work), run `/handoff`: it rewrites the repo's status note so it is current, sweeps the conversation for uncaptured items in the three categories above, and hands over to a fresh thread. Keeping status notes current is a standard closing step of every task, not optional. Compaction is only the fallback; don't rely on it.
+When a unit of work is done (or before switching to unrelated work), run `/handoff`. It routes what's lasting to its home (open questions to GitHub issues, project facts and decisions to the project section of the repo's `AGENTS.md`), sweeps the conversation for uncaptured items in the three categories above, and launches a fresh thread whose opening prompt carries the session state. Session state is never written into the repo. Running it is a standard closing step of every task, not optional. Compaction is only the fallback; don't rely on it.
 
 When a hook-injected Open Brain reminder fires (before `/compact`, or when a thread has grown long), do the sweep right away, and suggest `/handoff` once the current step is done.
 

@@ -8,8 +8,8 @@ assistant. UserPromptSubmit can, and it fires while context is still
 intact.
 
 Since standards v1 (morphatic/new-project-scaffold#9, #11) the primary
-sweep point is the task boundary: `/handoff` writes the handoff note, runs
-the Open Brain sweep and hands over to a fresh thread. Compaction is only
+sweep point is the task boundary: `/handoff` routes what's lasting, runs
+the Open Brain sweep and launches a fresh thread. Compaction is only
 the fallback. This hook covers the two cases where that ritual is skipped:
 
   1. The submitted prompt is `/compact` — a manual compaction is about
@@ -66,7 +66,7 @@ LONG_THREAD_REMINDER = (
     COMPACT_REMINDER
     + " This thread is long enough that it has probably crossed a task "
     "boundary. Once the current step is done, suggest that Morgan run "
-    "/handoff (handoff note + sweep) and continue in a fresh thread."
+    "/handoff (sweep + launch a fresh thread) and continue there."
 )
 
 

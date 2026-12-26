@@ -49,4 +49,4 @@
 - [ ] CI passing
 - [ ] No test skips introduced (or escape-hatched with `tdd-guard: allow-skip` + reason)
 - [ ] Commits follow Conventional Commits; the squash title is what release-please will read
-- [ ] Status notes (`CLAUDE.md` current state / `plinth/`) updated if this changes the project's state
+- [ ] The **This project** section of `AGENTS.md` updated if this changes a lasting project fact

@@ -222,7 +222,7 @@ Debug: `TDD_GUARD_LOG=1` → `tdd-guard.log`.
 
 Versioned sources live in `user/commands/`; installed at user level (`~/.claude/commands/`) via `install.sh`, so they work in every project:
 
-- **`/handoff`** — the task-boundary ritual: rewrite the repo's status note so it is current, sweep Open Brain, and hand over to a fresh thread with a ready-to-paste prompt. Replaces "compact at 50–70%".
+- **`/handoff`** — the task-boundary ritual. It routes what's lasting (open questions to GitHub issues, facts and decisions to the `AGENTS.md` project section) and writes no session state into the repo. Then it sweeps Open Brain and hands over: in T3 Code it launches the next thread itself, with the session state in its opening prompt, and settles this one; elsewhere it prints the prompt to paste. Replaces "compact at 50–70%".
 
 - **`/spec-interview`** — structured NLSpec interview. Requires prodkit at `~/dev/prodkit/`. Three depth tiers (Quick / Standard / Deep). Produces `<name>.nlspec.{md,rationale.md,index.md,audit.md}`.
 - **`/spec-audit`** — standalone completeness audit against any existing NLSpec. Writes `<name>.nlspec.audit.md`. Read-only; doesn't modify the spec.
