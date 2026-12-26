@@ -96,12 +96,16 @@ What you get:
 - `.github/hooks/conventional-commits.sh` — commit-msg, enforces `<type>[(<scope>)][!]: <desc>`.
 - `.github/hooks/no-push-to-protected.sh` — pre-push, blocks pushes from a protected branch.
 - `.github/workflows/ci.yml` — compute-budget CI (pattern ported from heliotrek): a `changes` path-filter job gates `test` and `audit` so pushes only run jobs whose inputs could have changed; `lint` always runs; a weekly full-matrix schedule + `workflow_dispatch` keep the filters honest; every job carries `timeout-minutes`; the `CI (required check)` aggregate accepts success-or-skipped via `jq`. Test job has commented per-language templates to uncomment.
-- `.github/workflows/audit.yml` — reusable dependency-advisory workflow: called from ci.yml when the dependency graph changes, plus a daily self-schedule so new CVEs surface even when no code is moving. Ecosystem steps activate automatically when a lockfile appears.
+- `.github/workflows/audit.yml` — reusable dependency-advisory workflow, called from ci.yml when the dependency graph changes, so PRs that change dependencies stay gated by it. Ecosystem steps activate automatically when a lockfile appears.
+- `.github/workflows/audit-nightly.yml` — runs `audit.yml` daily against the default branch. A failure **opens or updates one `security` issue** (and a later clean run closes it) instead of failing anyone's PR: a new advisory must not block unrelated PRs, including the Dependabot PRs that would fix it (standards v1).
 - `.github/PULL_REQUEST_TEMPLATE.md` — What / Why / Testing / Spec impact / Checklist.
 - `.github/ISSUE_TEMPLATE/` — structured bug / enhancement / docs forms (intent, acceptance criteria, spec anchor, visible-UI flag).
-- `.github/dependabot.yml` — monthly, minor+patch grouped into one PR per ecosystem (majors individual); npm/cargo/pip blocks commented and ready to enable.
-- `.github/workflows/dependabot-auto-merge.yml` — auto-enables squash-merge on dependabot patch PRs once required checks pass.
+- `.github/dependabot.yml` — monthly, minor+patch grouped into one PR per ecosystem (majors individual), with a **3-day `cooldown`** on every ecosystem (security updates are exempt); npm/cargo/pip blocks commented and ready to enable.
+- `.github/workflows/dependabot-auto-merge.yml` — auto-enables squash-merge on Dependabot **patch and minor** PRs; GitHub merges only once required checks pass. The one standing exception to "never merge without Morgan's approval".
 - `.github/workflows/release-please.yml` + `release-please-config.json` + `.release-please-manifest.json` — release-please reads the Conventional Commits on `main` and opens/maintains a release PR with version bump + `CHANGELOG.md`. Merging that PR tags the release. Default release-type is `simple` (manages `version.txt` + changelog); switch to `node`/`rust`/`python` in the config when the stack is chosen.
+  - **Create a `RELEASE_PLEASE_TOKEN` secret** (a fine-grained PAT for this repo: Contents + Pull requests, read/write). Release PRs opened with the default token never trigger CI, so branch protection blocks their merge until someone closes and reopens them.
+  - **A guard step fails the run if a version the manifest records has no tag.** release-please can merge a release PR, report success and tag nothing (morphatic/swephrs#65); the guard turns that silence red. It reads the manifest and tags through the API (the job has no checkout), skips `0.0.0`, and handles multi-package manifests and component tags (`<component>-vX.Y.Z`, with the component taken from the config or the package's own name).
+  - A commented `publish` job shows the standards v1 shape for publishing: an approval environment, OIDC trusted publishing, no caches and a pinned npm.
   - **`separate-pull-requests` must stay `true`, and do not add a `pull-request-title-pattern`.** Either one makes a merged release PR silently do nothing — no tag, no release, no publish — on a green workflow run, and then wedge every later release until a tag is created by hand. `separate-pull-requests: false` enables release-please's Merge plugin, which rebuilds the release PR on a branch with no component segment; on merge the component mismatches and `buildRelease()` bare-returns. With one package, `true` still produces exactly one PR. The `lint` job enforces both rules, so the mistake fails on the PR that introduces it rather than at release time.
 - `.github/setup-github.sh` — one-shot GitHub config: squash-merge only, auto-delete branches, standard labels (`priority:*`, `NOT4AI`), branch protection on `main` (+ `develop` when two-tier), required status check = `CI (required check)`, `enforce_admins: true`.
 - `CLAUDE.md` — pointer into `plinth/`, plus git-workflow, PR-workflow (never merge without explicit approval; manual-test steps + wait), external-service (no silent provider swaps; aesthetics is Morgan's call) and hard TDD discipline rules (tests-first; never skip/disable; never edit a test to make it pass; done means the full suite passes).
@@ -119,6 +123,7 @@ Next:
 - **Conventional Commits.** Commit-msg hook enforces `<type>[(<scope>)][!]: <description>`. Types: feat, fix, chore, docs, refactor, test, perf, build, ci, style, revert.
 - **Never push from a protected branch.** Pre-push hook blocks this locally; GitHub branch protection catches the server-side case.
 - **Squash-merge only, auto-delete on merge.** Set by `setup-github.sh`.
+- **Supply chain (standards v1).** Every action is pinned to a commit SHA with a `# vX.Y.Z` comment, which Dependabot keeps current. `new-project` moves the pins at scaffold time to the newest release that is at least 3 days old **within each action's current major** (`tools/pin_actions.py --same-major`), so a fresh repo doesn't open to a wall of bump PRs and never takes an unreviewed major. Major bumps happen in the quarterly review, which reads their release notes. The default `GITHUB_TOKEN` is read-only; jobs ask for more on the job. No `${{ }}` inside `run:` scripts; values go through `env:`. pnpm is never given `version:` in CI (it reads `packageManager`), and TypeScript bootstraps put `minimumReleaseAge: 4320` in `pnpm-workspace.yaml` (not `.npmrc`, which pnpm 11+ ignores for this setting), so pnpm never installs a release younger than 3 days.
 - **Wait for CI.** `gh pr checks --watch <num>`. Don't use `--admin` — `enforce_admins: true` on protected branches would reject it anyway.
 
 ---
@@ -271,12 +276,13 @@ The tdd-guard hook needs no per-project setup — it fires on any git repo.
     github/
       workflows/
         ci.yml                     # path-filtered lint + test + audit + aggregate gate
-        audit.yml                  # reusable dependency-advisory workflow (daily self-schedule)
-        dependabot-auto-merge.yml  # auto-squash-merges patch updates
+        audit.yml                  # reusable dependency-advisory workflow
+        audit-nightly.yml          # daily audit; opens/updates/closes a `security` issue
+        dependabot-auto-merge.yml  # auto-squash-merges green patch/minor updates
         release-please.yml         # opens/maintains a release PR from commits
       ISSUE_TEMPLATE/              # structured bug / enhancement / docs forms
       PULL_REQUEST_TEMPLATE.md
-      dependabot.yml               # monthly grouped update schedule per ecosystem
+      dependabot.yml               # monthly grouped updates, 3-day cooldown
       release-please-config.json   # release-please config (release-type, changelog sections)
       .release-please-manifest.json  # tracks current version (starts at 0.0.0)
       setup-github.sh              # one-shot branch protection + labels + merge-strategy setup
@@ -309,6 +315,7 @@ The tdd-guard hook needs no per-project setup — it fires on any git repo.
     install_user_env.py        # settings merge, MCP pins, retirement (called by install.sh)
     check_merge_guard.py       # merge-guard regression checks
     check_tdd_guard.py         # tdd-guard regression checks
+    pin_actions.py             # pins `uses:` to SHAs of the newest release >= 3 days old
 
 ~/.claude/
   settings.json                # managed keys merged from user/settings.json; the rest is Claude Code's

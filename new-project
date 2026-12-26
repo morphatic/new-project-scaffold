@@ -193,6 +193,18 @@ cp -r "$TEMPLATES_DIR/github" "$TARGET_DIR/.github"
 chmod +x "$TARGET_DIR/.github/setup-github.sh" 2>/dev/null || true
 chmod +x "$TARGET_DIR/.github/hooks/"*.sh 2>/dev/null || true
 
+# Pin every action to the newest release that is at least 3 days old, so a
+# fresh repo doesn't open to a wall of Dependabot bump PRs (#7). The
+# templates already carry SHA pins from the last refresh; this only moves
+# them forward. Offline or without `gh`, the template pins stay as they are.
+PYTHON_BIN="$(command -v python3 || command -v python || true)"
+if [[ -n "$PYTHON_BIN" ]] && command -v gh >/dev/null 2>&1; then
+  echo "Pinning GitHub Actions to current releases ..."
+  "$PYTHON_BIN" "$SCRIPT_DIR/tools/pin_actions.py" --same-major "$TARGET_DIR/.github/workflows/"*.yml >/dev/null || true
+else
+  echo "  ⚠ python3 or gh not found: action pins left at the template's versions."
+fi
+
 # --- generate CLAUDE.md and plinth/README.md -----------------------------
 
 if [[ "$WITH_STAGING" == "yes" ]]; then

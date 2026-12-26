@@ -23,7 +23,7 @@ Decision inputs, in order:
 
 1. **Explicit positional arg.** If the user invoked `/bootstrap-nextjs <path>`, use that path.
 2. **Workspace markers at repo root.** Any of these means the root is claimed by a workspace and you MUST target a subdirectory:
-   - `pnpm-workspace.yaml` exists.
+   - `pnpm-workspace.yaml` exists **and has a `packages:` key** (a file with only settings, such as `minimumReleaseAge`, is not a workspace).
    - Root `package.json` has a `"workspaces"` field.
    - Root `Cargo.toml` has a `[workspace]` section (hybrid monorepo).
 3. **NLSpec signals.** Read `plinth/specs/*.nlspec.md`. Next.js specifically is almost always paired with another component (an API, a worker, a mobile app) when the NLSpec describes anything beyond a marketing site. Look for:
@@ -213,8 +213,8 @@ Split unit tests (fast, every run) from E2E (slower, run explicitly or in CI). `
 **Single-app mode (`$TARGET == "."`):** replace the TS test block (left by Part A) with the Next.js test block:
 
 ```yaml
-- uses: pnpm/action-setup@v6
-- uses: actions/setup-node@v6
+- uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+- uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
   with:
     node-version: <verified LTS>
     cache: pnpm
@@ -239,11 +239,9 @@ Split unit tests (fast, every run) from E2E (slower, run explicitly or in CI). `
       run:
         working-directory: apps/web
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: <verified LTS>
           cache: pnpm
