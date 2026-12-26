@@ -76,8 +76,10 @@ new-project                         # uses folder name as slug, prompts for desc
 new-project --desc "one-liner"      # skip the description prompt
 new-project --with-staging          # two-tier (main + develop). Default for apps/sites/services.
 new-project --without-staging       # trunk-based (main only). Good for libraries and utilities.
-new-project --force                 # allow scaffolding into a non-empty folder
+new-project --force                 # allow scaffolding into a non-empty folder or existing repo
 ```
+
+The new repo always starts on `main`, whatever your global `init.defaultBranch` says. With `--force` into an **existing** repo, the scaffold adds its commit on top of the current branch (it never rewrites your history), creates `main` and `develop` only if they are missing (`develop` always forks from `main`), and never renames or moves a branch you already have. If an existing target branch doesn't contain the scaffold commit, it stays on the current branch and tells you to bring the commit across with a PR.
 
 What you get:
 
