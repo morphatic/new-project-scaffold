@@ -115,8 +115,10 @@ What you get:
   - branch protection on `main` (+ `develop` when two-tier), required status check = `CI (required check)`, `enforce_admins: true`;
   - **supply chain (standards v1):** actions must be pinned to full SHAs, read-only default `GITHUB_TOKEN`, a ruleset stopping release tags (`v*`, `*-v*`) being deleted or moved, `release` (and, two-tier, `production`) environments requiring your approval, and the free security features (Dependabot alerts and security updates; secret scanning and push protection on public repos only). Each of these is best-effort: one your plan doesn't include is reported and skipped.
 - `.coderabbit.yaml` and `.greptile/config.json` — external (level 2) review, **on request only**, automatic review off. CodeRabbit: the `review:external` label starts a review, or comment `@coderabbitai review`. Greptile: add the label **and** comment `@greptileai` (its docs describe the label as a filter, not a trigger). Only Morgan's PRs are reviewed by Greptile; bot PRs are ignored by CodeRabbit.
-- `AGENTS.md` — **the shared working contract** (standards v1, #9), identical in every repo and read natively by Codex: planning and check-ins, merge/release/deploy approval, cross-repo rules, git and CI-cost rules, supply chain, secrets, the eight-point "meaningful test" bar and test-audit process, code-review levels, model routing and `/handoff`. Synced from `templates/AGENTS.md`; never edited in a project.
-- `CLAUDE.md` — imports `@AGENTS.md`, then holds only project specifics: what the project is, `plinth/` pointers, its branching model and PR target, its test command and coverage floor, and the **current state** section that `/handoff` keeps current.
+- `AGENTS.md` — what every agent loads in every session, read natively by Codex. Two parts:
+  - **the shared working contract** (standards v1, #9), identical in every repo: planning and check-ins, merge/release/deploy approval, cross-repo rules, git and CI-cost rules, supply chain, secrets, the eight-point "meaningful test" bar and test-audit process, code-review levels, model routing and `/handoff`. Synced from `templates/AGENTS.md` and never edited in a project;
+  - below the `<!-- standards:project-section ... -->` marker, **This project**: what the repo is, its branching model and PR target, test command and coverage floor, lasting decisions and dependencies. Seeded by `new-project`, owned by the project; sync never touches it (#23).
+- `CLAUDE.md` — a title line and `@AGENTS.md`, nothing else, so Claude Code and Codex see the same project facts. (The title keeps markdownlint's first-line-heading rule happy.)
 - `plinth/deviations.md` — where a project records a deliberate exception to (or project-specific addition to) the standards. A listed deviation is a decision, not drift; the sync tool itself acts only on its `sync-skip: <path>` lines.
 - `plinth/STANDARDS_VERSION` — the standards version this project was synced to (`templates/plinth/STANDARDS_VERSION`).
 - `plinth/test-audit-log.md` — the test-audit process and the log of removal decisions, accepted and rejected.
@@ -236,7 +238,8 @@ The standards live here; each project carries copies. `templates/standards-manif
 
 | Mode | Files | What sync does |
 | --- | --- | --- |
-| `exact` | `AGENTS.md`, `plinth/coding-standards-*.md` (the ones the project uses), `.github/hooks/*`, PR and issue templates, `labels.json`, `setup-github.sh`, review configs, `.gitmessage`, markdownlint config, `.claude/commands/spec-*.md` | copied verbatim — except on a project's **first** sync, where a differing file is kept and the standard is written beside it as `<name>.standards<ext>` to merge by hand |
+| `head` | `AGENTS.md` | the shared part (through the `<!-- standards:project-section` marker) is compared and replaced; the project's section below it is kept byte for byte. A file with no marker yet is kept and the standard written beside it as `AGENTS.standards.md`, to move the project's content below the marker by hand |
+| `exact` | `plinth/coding-standards-*.md` (the ones the project uses), `.github/hooks/*`, PR and issue templates, `labels.json`, `setup-github.sh`, review configs, `.gitmessage`, markdownlint config, `.claude/commands/spec-*.md` | copied verbatim — except on a project's **first** sync, where a differing file is kept and the standard is written beside it as `<name>.standards<ext>` to merge by hand |
 | `create` | `plinth/deviations.md`, `plinth/test-audit-log.md` | written only if missing (project-owned after that) |
 | `merge-words` | `cspell.json` | the standard's spelling words are added to the project's list |
 | `review` | `ci.yml`, `lefthook.yml`, the other workflows, `dependabot.yml`, `release-please-config.json` | never written; reported only when **the standard changed** since the project last synced, as a diff of that change |
@@ -258,9 +261,9 @@ The global hooks and user-level slash commands already apply. To opt into the li
 
 To adopt the standards v1 contract (the manual port for an existing repo):
 
-1. Copy `templates/AGENTS.md` to the repo root. If the repo already has an `AGENTS.md`, merge: shared rules come from the template, and anything project-specific moves to `plinth/deviations.md`.
-2. Make `CLAUDE.md` start with `@AGENTS.md` (after the title and one-line description) and cut it down to project specifics: what the project is, branching model and PR target, test command, coverage floor, current state. Rules that duplicate `AGENTS.md` go.
-3. Copy `templates/plinth/deviations.md`, `STANDARDS_VERSION` and `test-audit-log.md` into `plinth/`, and record any existing project-specific rules as deviations.
+1. Copy `templates/AGENTS.md` to the repo root. If the repo already has an `AGENTS.md`, merge: shared rules come from the template, and the repo's own content goes below the project-section marker.
+2. Move everything project-specific from `CLAUDE.md` below that marker: what the project is, branching model and PR target, test command, coverage floor, lasting decisions. Rules that duplicate the shared contract go, and so does session state (it belongs in the next thread's opening prompt). `CLAUDE.md` is then a title line and `@AGENTS.md`.
+3. Copy `templates/plinth/deviations.md`, `STANDARDS_VERSION` and `test-audit-log.md` into `plinth/`, and record any true exceptions to the shared contract as deviations.
 
 To opt into the git workflow bundle:
 

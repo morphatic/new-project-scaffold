@@ -62,7 +62,7 @@ Copy to `plinth/coding-standards-python.md` (always at repo root — the standar
 
 If `$DATA=yes`, also copy `coding-standards-python-data.md` to `plinth/coding-standards-python-data.md`.
 
-Then add a line to the repo's `CLAUDE.md` telling every future session to load them.
+Then add a line to the **This project** section of the repo's `AGENTS.md` (below the project-section marker) telling every future session to load them.
 
 ### 3. Check prerequisites
 

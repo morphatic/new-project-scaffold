@@ -4,7 +4,7 @@
 #
 # Scaffolds a throwaway project with this checkout's new-project, then walks
 # the sync lifecycle: first sync keeps a project's own files, mark-synced
-# refuses until merged, drift is restored, exec bits reach git, customized
+# refuses until merged, AGENTS.md's project section survives sync, drift is restored, exec bits reach git, customized
 # review files are not drift, sync-skip parsing, cspell word merge, refusal
 # when the project is newer, and non-repo handling.
 #
@@ -40,6 +40,25 @@ mv AGENTS.standards.md AGENTS.md
 S mark-synced . >/dev/null 2>&1; ok "mark-synced after merge" $? 0
 S check . >/dev/null; ok "check is current after mark-synced" $? 0
 [[ -f plinth/standards.lock ]]; ok "lock written" $? 0
+
+# AGENTS.md is a `head` file: the shared part above the project-section
+# marker syncs; the project's section below it is the project's own (#23).
+echo "- project fact: uses the Foo API" >> AGENTS.md
+S check . >/dev/null; ok "edit below the marker is NOT drift" $? 0
+sed -i 's/^## Principles$/## Principles (edited)/' AGENTS.md
+S check . >/dev/null; ok "edit above the marker -> behind" $? 1
+S apply . >/dev/null 2>&1
+grep -q "^## Principles$" AGENTS.md; ok "apply restores the shared part" $? 0
+grep -q "project fact: uses the Foo API" AGENTS.md; ok "apply keeps the project section" $? 0
+S check . >/dev/null; ok "current again after apply" $? 0
+cp AGENTS.md "$WORK/agents.keep"
+sed -i '/^<!-- standards:project-section/d' AGENTS.md
+out=$(S apply . 2>&1)
+[[ -f AGENTS.standards.md ]]; ok "no marker on a later sync -> .standards copy" $? 0
+grep -q "add the project-section marker" <<<"$out"; ok "no-marker merge note printed" $? 0
+S mark-synced . >/dev/null 2>&1; ok "mark-synced refuses without the marker" $? 2
+mv "$WORK/agents.keep" AGENTS.md; rm -f AGENTS.standards.md
+S check . >/dev/null; ok "marker restored -> current" $? 0
 
 echo "# drift" >> .github/hooks/conventional-commits.sh
 S check . >/dev/null; ok "drifted hook -> behind" $? 1

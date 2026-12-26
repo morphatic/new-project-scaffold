@@ -1,8 +1,8 @@
 # AGENTS.md — Morgan's ecosystem working contract
 
-<!-- standards: v1.0.0 — synced from morphatic/new-project-scaffold templates/AGENTS.md. Do not edit here: change the template and sync, or record a project-specific exception in plinth/deviations.md. -->
+<!-- standards: v1.0.0 — synced from morphatic/new-project-scaffold templates/AGENTS.md. Everything above the project-section marker at the end is shared: don't edit it here; change the template and sync, or record a project-specific exception in plinth/deviations.md. Below the marker is this project's own. -->
 
-This is the shared contract for every agent (Claude Code, Codex, any other) working in Morgan's repos. It is identical in every repo. Project specifics — what this repo is, its branching model, its current state — live in `CLAUDE.md`, and any deliberate exception to this contract lives in `plinth/deviations.md`. Where `plinth/deviations.md` and this file disagree, the deviation wins for this repo.
+This file is what every agent (Claude Code, Codex, any other) loads in every session in Morgan's repos. It has two parts. The shared contract, everything above the project-section marker at the end, is identical in every repo. Below the marker, **This project** holds what is specific to this repo: what it is, its branching model, its test command and coverage floor, decisions already made. `CLAUDE.md` contains only `@AGENTS.md`, so Claude Code and every other agent see the same facts. Any deliberate exception to the shared contract lives in `plinth/deviations.md`; where it and this file disagree, the deviation wins for this repo.
 
 Some steps name Claude Code features (`/handoff`, `/code-review`, `/security-review`, plan mode, Open Brain). Other agents do the equivalent by hand: write the handoff note, ask for a review in a fresh session, and so on. The rules themselves apply to every agent.
 
@@ -47,7 +47,7 @@ Source of truth: [morphatic/new-project-scaffold#9](https://github.com/morphatic
 
 ## Git
 
-- **Branching by project type:** libraries and packages are trunk-only on `main`; deployed apps use `main` + `develop`. This repo's model is in `CLAUDE.md`.
+- **Branching by project type:** libraries and packages are trunk-only on `main`; deployed apps use `main` + `develop`. This repo's model is in **This project** below.
 - **Never commit or push to `main` or `develop`.** Use `feat/`, `fix/`, `chore/`, `docs/`, `refactor/`, `test/`, `perf/`, `ci/`, `build/` branches. lefthook blocks both locally; branch protection blocks them on GitHub.
 - **Squash merges only**, everywhere, including `develop` → `main` promotion PRs. The squash title and body are what release-please reads: give them real care.
 - **Conventional Commits**, enforced by the commit-msg hook. Pick the semver marker (including `!`) yourself and state why in one line. Make small commits at each green TDD step.
@@ -119,3 +119,27 @@ Each new test's PR states **"protects X; would fail if Y"**.
 
 - **Use the repo's checks, not your memory of them.** If lefthook prints `Can't find lefthook in PATH`, the hooks did not run — fix the environment (`LEFTHOOK_BIN`) rather than proceeding.
 - Look up current versions at the time you need them; never trust remembered version numbers.
+
+<!-- standards:project-section — everything below this line is this project's own. /standards-sync replaces only the part above it. -->
+
+## This project
+
+<!-- What this repo is and who uses it, in two or three sentences. -->
+
+### Git
+
+- Branching model: <!-- trunk-based (`main` only) or two-tier (`main` + `develop`) -->
+- Open PRs against: <!-- main / develop -->
+
+### Testing
+
+- Test suite command: <!-- set by /bootstrap-<lang> -->
+- Coverage floor: <!-- recorded here and in CI; only ever raised -->
+
+### Decisions and working notes
+
+<!-- Lasting facts and decisions an agent needs in every session. Session state (what's in flight, what's next) never goes here: it travels in the next thread's opening prompt. Open questions go to GitHub issues. -->
+
+### Dependencies and external services
+
+<!-- Sibling repos, hosted services, accounts, secrets by name (never values). -->

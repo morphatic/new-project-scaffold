@@ -33,11 +33,11 @@ On a branch: `git switch -c chore/standards-sync`. Then `python3 $SYNC apply .`
 
 ## 3. Merge by hand
 
-- **Each `.standards` copy:** the shared rules come from the standard; anything project-specific (a project's own AGENTS.md sections, a repo-specific coding rule) moves to `plinth/deviations.md` or a project doc linked from it. Then replace the file with the standard and delete the `.standards` copy.
+- **Each `.standards` copy:** the shared rules come from the standard. For `AGENTS.md` (usually because it has no project-section marker yet): start from `AGENTS.standards.md`, put the project's own content below its marker, replace `AGENTS.md` with it and delete the copy. After that, sync updates only the part above the marker. For other files, a repo-specific rule goes to `plinth/deviations.md` or a project doc linked from it. `plinth/deviations.md` holds only true exceptions to the shared contract, not project facts.
 - **Each `review` diff:** take what the standard changed (pins, permissions, new jobs and hooks, the release guard); keep the project's own customizations. Record deliberate differences in `plinth/deviations.md`. A file that should never sync gets `sync-skip: <path>` in `plinth/deviations.md` — with Morgan's agreement, and knowing that it also hides the standard's future changes to that file.
 - **Formatters:** synced files are maintained upstream. If the repo's prettier or markdownlint would reformat them, add the synced paths (e.g. `AGENTS.md`, `plinth/coding-standards-*.md`, `.github/`) to `.prettierignore` / `.markdownlintignore` rather than reformatting — a reformatted copy reports as drift forever.
 - **Hooks:** if `lefthook.yml` wasn't merged, the new hooks exist but don't run. Run `lefthook install` and make one test commit to confirm the hooks actually fire (no `Can't find lefthook in PATH`). A repo with its own hook system (morphemeris has `.github/hooks/install.sh` and no lefthook) needs a decision from Morgan: adopt lefthook, or wire the new hooks into the existing system and record that as a deviation.
-- **First sync only:** make `CLAUDE.md` start with `@AGENTS.md` (after the title and description) and cut it down to project specifics; rules that duplicate `AGENTS.md` go.
+- **`CLAUDE.md`:** move everything project-specific in it (what the repo is, branching, test command, coverage floor, lasting decisions) below the `AGENTS.md` marker, so Codex sees it too. Rules that duplicate the shared contract go, and so does session state ("In flight", "Current state"). `CLAUDE.md` ends up as a title line and `@AGENTS.md`, nothing else.
 - **If `.github/labels.json` changed:** after merge, run `bash .github/setup-github.sh --labels-only`.
 
 ## 4. Mark synced, verify, open the PR

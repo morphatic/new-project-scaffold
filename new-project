@@ -143,7 +143,7 @@ cp "$TEMPLATES_DIR/config/.markdownlintignore" "$TARGET_DIR/.markdownlintignore"
 
 # Seed the project's own name into the cspell word list. Coined project
 # names (heliotrek, morphemeris, astrologyjs) aren't dictionary words, and
-# they land in CLAUDE.md and the spec filenames from the very first commit —
+# they land in AGENTS.md and the spec filenames from the very first commit —
 # without this the `lint` CI job fails on a freshly scaffolded project.
 # Hyphen/underscore parts are added too, since cspell tokenizes on them.
 slug_words="$(
@@ -188,18 +188,8 @@ done
 cp "$TEMPLATES_DIR/lefthook.yml" "$TARGET_DIR/lefthook.yml"
 cp "$TEMPLATES_DIR/gitmessage"   "$TARGET_DIR/.gitmessage"
 
-# The shared working contract (AGENTS.md is what Codex reads; CLAUDE.md
-# imports it) and the standards bookkeeping in plinth/.
-# --force into a project that already has an AGENTS.md: keep it, and say so —
-# it may hold rules that must be merged into the shared contract by hand.
-if [[ -e "$TARGET_DIR/AGENTS.md" ]]; then
-  cp "$TEMPLATES_DIR/AGENTS.md" "$TARGET_DIR/AGENTS.standards.md"
-  echo "  ⚠ AGENTS.md already exists and was kept. The shared contract was written to"
-  echo "     AGENTS.standards.md: merge it into AGENTS.md (project rules go to"
-  echo "     plinth/deviations.md), then delete AGENTS.standards.md."
-else
-  cp "$TEMPLATES_DIR/AGENTS.md" "$TARGET_DIR/AGENTS.md"
-fi
+# The standards bookkeeping in plinth/. AGENTS.md (shared contract + this
+# project's section) is generated with CLAUDE.md below.
 cp "$TEMPLATES_DIR/plinth/STANDARDS_VERSION"     "$TARGET_DIR/plinth/STANDARDS_VERSION"
 cp "$TEMPLATES_DIR/plinth/deviations.md"         "$TARGET_DIR/plinth/deviations.md"
 cp "$TEMPLATES_DIR/plinth/test-audit-log.md"     "$TARGET_DIR/plinth/test-audit-log.md"
@@ -226,7 +216,7 @@ else
   echo "  ⚠ python3 or gh not found: action pins left at the template's versions."
 fi
 
-# --- generate CLAUDE.md and plinth/README.md -----------------------------
+# --- generate AGENTS.md, CLAUDE.md and plinth/README.md -------------------
 
 if [[ "$WITH_STAGING" == "yes" ]]; then
   BRANCH_MODEL_DESC="two-tier (\`main\` + \`develop\`). Feature branches merge into \`develop\`; \`develop\` merges into \`main\` for release."
@@ -240,23 +230,24 @@ else
   SETUP_FLAG=" --trunk-only"
 fi
 
-cat > "$TARGET_DIR/CLAUDE.md" <<EOF
-# $PROJECT_SLUG
+# AGENTS.md is what every agent loads: the shared contract from the template
+# (everything through the project-section marker), then this project's own
+# section. CLAUDE.md only imports it, so Claude Code and Codex see the same
+# facts (#23).
+PROJECT_SECTION="$(cat <<EOF
 
-$PROJECT_DESC
+## This project
 
-@AGENTS.md
+**$PROJECT_SLUG**: $PROJECT_DESC
 
-\`AGENTS.md\` (imported above) is the shared working contract for every repo in the ecosystem: planning, merging and release approval, git, supply chain, secrets, testing and review. It is synced from \`new-project-scaffold\` — don't edit it here. This file holds only what is specific to **$PROJECT_SLUG**. Deliberate exceptions to the contract are recorded in \`plinth/deviations.md\`.
-
-## Working in this project
+### Working in this project
 
 - **\`plinth/\`** holds all agent-facing context: specs, research, and planning. Load from here when you need background on the project.
 - **Specs use the tiered NLSpec format** (index + contract + rationale). Start with \`plinth/specs/$PROJECT_SLUG.nlspec.index.md\` to orient, then load the contract (\`.nlspec.md\`) for implementation work. Pull the rationale (\`.nlspec.rationale.md\`) only when you hit a judgment call.
 - **Slash commands:** \`/spec-quick\` to draft an NLSpec from a freeform description, \`/spec-interview\` for the structured interview flow, \`/spec-audit\` for completeness audits, \`/handoff\` at every task boundary.
 - **Standards version:** \`plinth/STANDARDS_VERSION\`. Coding standards for the chosen stack land in \`plinth/coding-standards-<lang>.md\` via \`/bootstrap-<lang>\`.
 
-## Git in this repo
+### Git
 
 Branching model: $BRANCH_MODEL_DESC
 
@@ -265,18 +256,37 @@ Branching model: $BRANCH_MODEL_DESC
 - Commit message format: see \`.gitmessage\` (Conventional Commits, enforced by the commit-msg hook).
 - The first time the repo is pushed to GitHub, run \`bash .github/setup-github.sh$SETUP_FLAG\` to apply branch protection, squash-only merges, labels and default-branch settings.
 
-## Testing in this repo
+### Testing
 
 - Test suite command: *(set by \`/bootstrap-<lang>\`; until then there is no suite).*
 - Acceptance tests (apps only) live in \`features/\`; see \`features/README.md\` for the runner.
 - Coverage floor: *(set when the stack lands; record it here and in CI, and only ever raise it).*
 
-## Current state
+### Decisions and working notes
 
-This project is freshly scaffolded. The NLSpec files are empty templates. Next step: run \`/spec-quick\` to draft the initial spec, or fill the templates manually.
+- **Stack:** not chosen yet. When it is, follow \`plinth/planning/bootstrap-language.md\`. Until then the CI \`test\` job is a placeholder, with language-specific templates in comments.
 
-If a language/stack has not been chosen yet, see \`plinth/planning/bootstrap-language.md\` for the checklist to run when one is. The CI workflow (\`.github/workflows/ci.yml\`) has a placeholder \`test\` job with language-specific templates in comments — uncomment the block matching your stack.
+<!-- Lasting facts and decisions an agent needs in every session. Session state (what's in flight, what's next) never goes here: it travels in the next thread's opening prompt. Open questions go to GitHub issues. -->
+
+### Dependencies and external services
+
+<!-- Sibling repos, hosted services, accounts, secrets by name (never values). -->
 EOF
+)"
+AGENTS_HEAD="$(sed '/^<!-- standards:project-section/q' "$TEMPLATES_DIR/AGENTS.md")"
+# --force into a project that already has an AGENTS.md: keep it, and say so —
+# its own rules must be moved below the marker by hand.
+if [[ -e "$TARGET_DIR/AGENTS.md" ]]; then
+  printf '%s\n%s\n' "$AGENTS_HEAD" "$PROJECT_SECTION" > "$TARGET_DIR/AGENTS.standards.md"
+  echo "  ⚠ AGENTS.md already exists and was kept. The standard was written to"
+  echo "     AGENTS.standards.md: start from it, move this project's own content below"
+  echo "     its project-section marker, replace AGENTS.md with it, then delete it."
+else
+  printf '%s\n%s\n' "$AGENTS_HEAD" "$PROJECT_SECTION" > "$TARGET_DIR/AGENTS.md"
+fi
+
+# A title line, then the import: markdownlint (MD041) wants a heading first.
+printf '# %s\n\n@AGENTS.md\n' "$PROJECT_SLUG" > "$TARGET_DIR/CLAUDE.md"
 
 cat > "$TARGET_DIR/plinth/README.md" <<EOF
 # plinth/
@@ -366,8 +376,8 @@ Scaffolded via new-project. Includes plinth/ with empty NLSpec tier
 templates, features/ Gherkin scaffold, baseline config (.editorconfig,
 cspell, markdownlint, .gitignore, .gitmessage), .claude/ with minimal
 allow-list and slash command stubs, .github/ CI workflow + PR template
-+ setup script, lefthook.yml, AGENTS.md (the shared working contract),
-and a project-specific CLAUDE.md that imports it."
++ setup script, lefthook.yml, AGENTS.md (the shared working contract
+plus this project's section), and a CLAUDE.md that imports it."
 
   if command -v lefthook >/dev/null 2>&1; then
     lefthook install >/dev/null 2>&1 || true

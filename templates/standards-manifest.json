@@ -1,11 +1,11 @@
 {
-  "$comment": "Files new-project-scaffold syncs into every project (standards v1). 'exact' files are copied verbatim by `tools/standards_sync.py --apply` (on a project's FIRST sync a differing file is not overwritten: a <name>.standards<ext> copy is written beside it to merge by hand); 'create' files are written only if missing; 'merge-words' merges the template's cspell `words` into the project's list; 'review' files are customized per project, so the tool reports the template's changes since the project's last sync for a person or agent to merge. 'when' limits an entry to projects where that path exists. A project opts a file out with a line `sync-skip: <project path>` in plinth/deviations.md.",
+  "$comment": "Files new-project-scaffold syncs into every project (standards v1). 'exact' files are copied verbatim; 'head' files (AGENTS.md) are synced above the `<!-- standards:project-section` marker line and the project's section below it is kept by `tools/standards_sync.py --apply` (on a project's FIRST sync a differing file is not overwritten: a <name>.standards<ext> copy is written beside it to merge by hand); 'create' files are written only if missing; 'merge-words' merges the template's cspell `words` into the project's list; 'review' files are customized per project, so the tool reports the template's changes since the project's last sync for a person or agent to merge. 'when' limits an entry to projects where that path exists. A project opts a file out with a line `sync-skip: <project path>` in plinth/deviations.md.",
   "version_file": "plinth/STANDARDS_VERSION",
   "files": [
     {
       "template": "AGENTS.md",
       "project": "AGENTS.md",
-      "mode": "exact"
+      "mode": "head"
     },
     {
       "template": "plinth/deviations.md",

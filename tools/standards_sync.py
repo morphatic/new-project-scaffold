@@ -9,8 +9,15 @@ standards_sync.py — compare a project with the ecosystem standards, and sync i
 The standards (morphatic/new-project-scaffold#9, #10) live in this repo's
 templates/. templates/standards-manifest.json lists every synced file:
 
-  exact        copied verbatim (AGENTS.md, coding standards, git hooks, PR and
-               issue templates, labels, review configs, setup script, ...)
+  exact        copied verbatim (coding standards, git hooks, PR and issue
+               templates, labels, review configs, setup script, ...)
+  head         synced above a marker line, the project's own below it
+               (AGENTS.md: the shared contract, then the project section after
+               `<!-- standards:project-section ... -->`). Only the part above
+               the marker is compared and replaced; the project section is
+               kept byte for byte. A project file with no marker yet is not
+               overwritten: the standard is written beside it as
+               <name>.standards<ext>, to merge by hand (#23).
   create       written only if missing (deviations.md, test-audit-log.md)
   merge-words  the template cspell `words` are merged into the project's list
   review       customized per project (ci.yml, lefthook.yml, workflows):
@@ -29,10 +36,11 @@ apply        run from a thread opened IN the project (AGENTS.md § Cross-repo
              work). Copies `exact` files — except on the project's FIRST sync
              (no STANDARDS_VERSION yet), where a file that differs is not
              overwritten: a <name>.standards<ext> copy is written beside it to
-             merge by hand (a project's own AGENTS.md or coding standard may
-             hold project rules that belong in plinth/deviations.md). Creates
-             `create` files, merges cspell words, and prints the `review`
-             changes to merge. Does NOT stamp the version.
+             merge by hand (a project's own coding standard may hold project
+             rules that belong in plinth/deviations.md). Updates the shared
+             part of `head` files (AGENTS.md) and keeps the project section.
+             Creates `create` files, merges cspell words, and prints the
+             `review` changes to merge. Does NOT stamp the version.
 mark-synced  after the hand merge: records every template hash in
              plinth/standards.lock and writes plinth/STANDARDS_VERSION. Only
              then does `check` report the project as current.
@@ -54,6 +62,8 @@ TEMPLATES = ROOT / "templates"
 MANIFEST = TEMPLATES / "standards-manifest.json"
 LOCK = "plinth/standards.lock"
 VERSION = "plinth/STANDARDS_VERSION"
+# Ends the synced head of a `head` file; the rest is the project's own.
+MARKER = re.compile(r"^<!-- standards:project-section\b.*$", re.M)
 
 
 class SyncError(Exception):
@@ -151,6 +161,12 @@ def template_at_lock(rel_template: str, locked_hash: str) -> str | None:
     return None
 
 
+def split_head(text: str) -> tuple[str, str] | None:
+    """(head through the marker line, project section) or None without a marker."""
+    m = MARKER.search(text)
+    return (text[: m.end()], text[m.end():]) if m else None
+
+
 def evaluate(project: Path) -> tuple[list[dict], list[str]]:
     entries = load_manifest()
     lock = load_lock(project)
@@ -172,6 +188,12 @@ def evaluate(project: Path) -> tuple[list[dict], list[str]]:
             results.append({**r, "state": "template-missing"})
             continue
         r["want"], r["hash"] = want, digest(want)
+        if mode == "head":
+            parts = split_head(want)
+            if parts is None:
+                results.append({**r, "state": "template-missing"})
+                continue
+            r["want_head"], r["hash"] = parts[0], digest(parts[0])
         try:
             have = read(project / rel)
         except SyncError:
@@ -190,6 +212,14 @@ def evaluate(project: Path) -> tuple[list[dict], list[str]]:
             state = "missing" if have is None else ("behind" if missing_words else "current")
         elif have is None:
             state = "missing"
+        elif mode == "head":
+            parts = split_head(have)
+            if parts is None:
+                r["no_marker"] = True
+                state = "behind"
+            else:
+                r["have_tail"] = parts[1]
+                state = "current" if parts[0] == r["want_head"] else "behind"
         elif mode == "create" or have == want:
             state = "current"
         elif mode == "exact":
@@ -256,7 +286,7 @@ def cmd_apply(project: Path) -> int:
     to_merge: list[str] = []
     for r in results:
         dest = project / r["path"]
-        if r["state"] == "missing" and r["mode"] in ("exact", "create", "merge-words"):
+        if r["state"] == "missing" and r["mode"] in ("exact", "head", "create", "merge-words"):
             write(dest, r["want"])
             print(f"  created  {r['path']}")
         elif r["state"] == "behind" and r["mode"] == "exact":
@@ -268,6 +298,15 @@ def cmd_apply(project: Path) -> int:
                 continue
             write(dest, r["want"])
             print(f"  updated  {r['path']}")
+        elif r["state"] == "behind" and r["mode"] == "head":
+            if r.get("no_marker"):
+                side = dest.with_name(dest.stem + ".standards" + dest.suffix)
+                write(side, r["want"])
+                to_merge.append(f"{r['path']}  ←  {side.relative_to(project).as_posix()}  (add the project-section marker)")
+                print(f"  kept     {r['path']} (no project-section marker; standard written to {side.name})")
+                continue
+            write(dest, r["want_head"] + r["have_tail"])
+            print(f"  updated  {r['path']} (shared part; project section kept)")
         elif r["state"] == "behind" and r["mode"] == "merge-words":
             data = json.loads(read(dest) or "{}")
             data["words"] = sorted(set(data.get("words", [])) | set(r["missing_words"]), key=str.lower)
@@ -284,8 +323,10 @@ def cmd_apply(project: Path) -> int:
                        capture_output=True)
     reviews = [r for r in results if r["state"] == "review"]
     if to_merge:
-        print("\nMerge by hand (first sync). Shared rules come from the standard; anything")
-        print("project-specific moves to plinth/deviations.md. Then delete the .standards copy:")
+        print("\nMerge by hand. Shared rules come from the standard. In AGENTS.md, the project's")
+        print("own content goes below the project-section marker (start from the .standards")
+        print("copy and move it there); only true exceptions to the shared contract go to")
+        print("plinth/deviations.md. Then delete the .standards copy:")
         for line in to_merge:
             print(f"  {line}")
     if reviews:

@@ -33,4 +33,4 @@ The following stacks don't have bootstrap commands yet — if you hit one, build
 ## After bootstrap
 
 - Delete this file — it has done its job.
-- `CLAUDE.md` should reference the relevant `plinth/coding-standards-*.md` files so they're loaded every session.
+- The **This project** section of `AGENTS.md` should reference the relevant `plinth/coding-standards-*.md` files so they're loaded every session, and record the test command and coverage floor.
