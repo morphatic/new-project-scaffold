@@ -165,13 +165,18 @@ jobs:
       # writes CHANGELOG.md in a style markdownlint rejects, and that
       # failure lands on the release PR, which branch protection then
       # refuses to merge — a file no human wrote and none can fix.
+      #
+      # `**/*` skips dot-directories, but the pre-commit hooks lint every
+      # staged file by name, .github/ included. The second glob makes CI
+      # check the same files, so the two never disagree. (`--dot` would
+      # also pull in .claude/, .vscode/ and other tool state.)
       - name: cspell
         if: hashFiles('cspell.json') != ''
-        run: cspell --no-progress --no-summary "**/*"
+        run: cspell --no-progress --no-summary "**/*" ".github/**/*"
 
       - name: markdownlint
         if: hashFiles('.markdownlint.json') != ''
-        run: markdownlint "**/*.md"
+        run: markdownlint "**/*.md" ".github/**/*.md"
 
       # Guard against the two release-please misconfigurations that make a
       # merged release PR do NOTHING — no tag, no GitHub release, no

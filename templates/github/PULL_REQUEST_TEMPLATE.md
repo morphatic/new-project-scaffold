@@ -1,3 +1,5 @@
+<!-- markdownlint-disable-file MD041 -->
+
 ## What
 
 <!-- one sentence: the change in user or system terms -->
