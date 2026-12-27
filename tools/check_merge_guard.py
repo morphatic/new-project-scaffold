@@ -13,10 +13,15 @@ Every bypass ever found goes into ASK (or ASK_ON_MAIN) so it stays fixed.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# No background file watcher (a global core.fsmonitor=true) in the test repos:
+# each one outlives its repo and holds about 46 MB.
+os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.fsmonitor", GIT_CONFIG_VALUE_0="false")
 
 HOOK = Path(__file__).resolve().parent.parent / "user" / "hooks" / "merge-guard.py"
 
