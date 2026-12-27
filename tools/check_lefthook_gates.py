@@ -24,6 +24,7 @@ TAMPER = ROOT / "templates" / "github" / "hooks" / "test-tamper.py"
 DOD = ROOT / "templates" / "github" / "hooks" / "dod-evidence.py"
 
 
+sys.dont_write_bytecode = True  # new-project copies templates/github whole, __pycache__ included
 _spec = importlib.util.spec_from_file_location("test_tamper", TAMPER)
 HOOK = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(HOOK)
@@ -158,7 +159,7 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
     # golden files named rather than kept in golden/ (#52)
     ("edits goldens.json", {"crates/export/tests/goldens.json": "{\"a\": 1}\n"}, {"crates/export/tests/goldens.json": "{\"a\": 2}\n"}, "test: x", True),
     ("edits goldens.json with a trailer", {"crates/export/tests/goldens.json": "{\"a\": 1}\n"}, {"crates/export/tests/goldens.json": "{\"a\": 2}\n"}, "test: x\n\nTest-Change: new font metrics, reviewed in #9\n", False),
-    ("deletes golden.json", {"tests/golden.json": "{}\n"}, {"tests/golden.json": None}, "test: x", True),
+    ("edits golden.json", {"tests/golden.json": "{}\n"}, {"tests/golden.json": "[]\n"}, "test: x", True),
     ("edits a file under goldens/", {"tests/goldens/a.svg": "<svg/>\n"}, {"tests/goldens/a.svg": "<svg></svg>\n"}, "test: x", True),
     ("adds goldens.json", {"a.txt": "a\n"}, {"tests/goldens.json": "{}\n"}, "test: x", False),
     ("a file that only mentions golden isn't a fixture", {"src/golden-hour.json": "1\n"}, {"src/golden-hour.json": "2\n"}, "feat: x", False),
