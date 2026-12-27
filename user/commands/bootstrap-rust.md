@@ -220,17 +220,31 @@ The scaffold already created a `features/` directory **at the repo root** with `
        } else {
            "../../features"
        };
+       // Both calls are needed for the suite to be able to fail: plain
+       // `filter_run` drops the result and exits 0 on a failed scenario, and
+       // without `fail_on_skipped` an undefined or mistyped step passes.
        AppWorld::cucumber()
-           .filter_run(features_path, |_feat, _rule, sc| {
-               // In workspace mode, filter by tag to avoid running other crates' steps:
-               // sc.tags.iter().any(|t| t == "@<target-leaf>")
-               true
-           })
+           .fail_on_skipped()
+           .filter_run_and_exit(features_path, |_feature, _rule, _scenario| true)
            .await;
    }
    ```
 
-4. Verify: `cargo test -p <crate-name> --test cucumber` runs the example scenarios. `cargo test -p <crate-name>` picks it up too.
+   **Workspace mode:** replace the `true` filter so this crate doesn't run other crates' scenarios:
+
+   ```rust
+   .filter_run_and_exit(features_path, |feature, _rule, scenario| {
+       // Tags are stored without the `@`, and a feature's tags are not copied
+       // to its scenarios, so check both.
+       feature.tags.iter().chain(&scenario.tags).any(|t| t == "<target-leaf>")
+   })
+   ```
+
+   Then tag this crate's scenarios `@<target-leaf>` in the feature files, the ones in `example.feature` included.
+
+4. Verify: `cargo test -p <crate-name> --test cucumber` runs the example scenarios, and `cargo test -p <crate-name>` picks it up too. Check two things, because a runner that can't fail looks the same as a passing one:
+   - The summary line counts the scenarios you expect. A filter that matches nothing still passes.
+   - It can fail: mistype a step in the feature file, see the command exit non-zero, then undo it.
 
 5. In workspace mode, update `features/README.md` to document the tag-filtering convention so future agents know each crate owns a tag prefix.
 
