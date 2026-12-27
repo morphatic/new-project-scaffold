@@ -1,5 +1,5 @@
 ---
-description: Bootstrap a Rust stack in the current project — installs tooling, writes configs, copies the Rust coding standards into plinth/, adds a Rust CI job
+description: Bootstrap a Rust stack in the current project — installs tooling, writes configs, copies the Rust coding standards into plinth/, adds a Rust CI job, turns on Dependabot for cargo
 ---
 
 # /bootstrap-rust
@@ -256,9 +256,15 @@ The scaffold already created a `features/` directory **at the repo root** with `
 
 Also add `"<TARGET>": "0.0.0"` to `.github/.release-please-manifest.json`.
 
-### 13. Summarize
+### 13. Enable Dependabot cargo updates
 
-Print: `$TARGET`, what got installed, what configs were written, what the user should do next (typically: write the first real test, then implement).
+Edit `.github/dependabot.yml` — uncomment the `cargo` block (skip this if an earlier run already did). `directory: /` covers the root crate or, in workspace mode, every member of the root workspace. A crate with its own lockfile outside that workspace needs its own `cargo` block with its `directory`.
+
+**Private git dependencies:** if any `Cargo.toml` has a `git = "..."` dependency on a private repo, also follow the "Private git dependencies" comment at the top of that file: uncomment `registries`, reference it from the `cargo` block, and list each private crate under `ignore`. Without this every cargo run fails, and only the Actions tab shows it. The token goes in the Dependabot secret store, which is the user's step: give them the `gh secret set <NAME> --app dependabot` command in the summary.
+
+### 14. Summarize
+
+Print: `$TARGET`, what got installed, what configs were written, any Dependabot secret the user must add, and what the user should do next (typically: write the first real test, then implement).
 
 ## What NOT to do
 

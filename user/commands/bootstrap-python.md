@@ -1,5 +1,5 @@
 ---
-description: Bootstrap a Python stack in the current project — installs tooling, writes configs, copies the Python coding standards into plinth/, adds a Python CI job
+description: Bootstrap a Python stack in the current project — installs tooling, writes configs, copies the Python coding standards into plinth/, adds a Python CI job, turns on Dependabot for uv
 ---
 
 # /bootstrap-python
@@ -263,7 +263,13 @@ The scaffold already created a `features/` directory **at the repo root** with `
 
 **Workspace mode:** ADD a `packages.<TARGET>` entry with `"release-type": "python"` (do NOT overwrite any existing `release-type`), and add `"<TARGET>": "0.0.0"` to `.github/.release-please-manifest.json`.
 
-### 15. Summarize
+### 15. Enable Dependabot uv updates
+
+Edit `.github/dependabot.yml` — uncomment the `uv` block (skip this if an earlier run already did). `directory: /` covers the root project or, in workspace mode, the workspace's shared `uv.lock`. A package with its own `uv.lock` outside that workspace needs its own `uv` block with its `directory`.
+
+If the project was scaffolded before the block was `uv`, it says `package-ecosystem: pip`: change it to `uv`. The `pip` updater doesn't cover uv, so its PRs would leave `uv.lock` stale and fail `uv sync --locked`.
+
+### 16. Summarize
 
 Print: `$TARGET`, `$DATA`, what got installed, what configs were written, and what the user should do next (typically: write the first real test, then implement). If you added a monitoring layer or an orchestrator, name the choice and where it's recorded.
 

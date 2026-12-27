@@ -43,6 +43,7 @@ Execute every step from `~/.claude/commands/bootstrap-rust.md` first, **with the
 - **Do NOT uncomment a Rust-only CI block.** Tauri has its own CI pattern (Part D).
 - **Failing test**: skip for now; add after Tauri scaffold exists.
 - **Skip Rust step 11 (cucumber-rs).** For Tauri apps, the `features/` directory at project root is owned by the JS cucumber runner (Part B step 14). Rust-side BDD inside `src-tauri/tests/` is a valid future addition but out of scope for this bootstrap.
+- **Rust step 13 (Dependabot):** set the `cargo` block's `directory` to `/src-tauri`, where the crate and its lockfile live. The `npm` block stays at `/`.
 
 ## Part B — TypeScript bootstrap (inlined, with Tauri overrides)
 
