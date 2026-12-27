@@ -113,6 +113,19 @@ else
   echo "skip spell check (cspell not on PATH)"
 fi
 
+# The pre-commit hook lints every staged *.md by name, so each Markdown file a
+# project receives must pass there, .claude/ included, which CI's globs skip
+# (#51). plinth/ and other ignored paths are the project's .markdownlintignore's
+# business, which this also exercises.
+if command -v markdownlint >/dev/null 2>&1; then
+  mapfile -t docs < <(git ls-files -co --exclude-standard -- '*.md')
+  printf '%s\n' "${docs[@]}" | grep -q '^\.claude/commands/'; ok "the synced spec commands are among the linted files" $? 0
+  errors=$(markdownlint "${docs[@]}" 2>&1)
+  ok "synced Markdown passes the pre-commit markdownlint" "$?:$errors" "0:"
+else
+  echo "skip markdownlint (not on PATH)"
+fi
+
 cd .. && mkdir notrepo && S check notrepo >/dev/null 2>&1; ok "non-repo -> exit 2" $? 2
 
 cd / && rm -rf "$WORK"
