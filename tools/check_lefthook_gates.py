@@ -8,9 +8,10 @@ refuses it. Run after changing either script:
 
     python3 tools/check_lefthook_gates.py
 """
-# cspell:ignore untick muls backticked pytestmark vitest addopts naddopts regen AYANAMSHA ephe sepl testpaths ntestpaths
+# cspell:ignore goldens untick muls backticked pytestmark vitest addopts naddopts regen AYANAMSHA ephe sepl testpaths ntestpaths
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -21,6 +22,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TAMPER = ROOT / "templates" / "github" / "hooks" / "test-tamper.py"
 DOD = ROOT / "templates" / "github" / "hooks" / "dod-evidence.py"
+
+
+_spec = importlib.util.spec_from_file_location("test_tamper", TAMPER)
+HOOK = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(HOOK)
 
 
 def sh(cwd: Path, *args: str) -> None:
@@ -83,6 +89,8 @@ mod tests {
 
 fn after(orb: f64) { draw(Aspect { orb: 6.0 }); }
 """
+# The shape of armilla's crates/core/src/time.rs (#53).
+RS_LONG_ATTR = '#[allow(\n    clippy::unwrap_used,\n    reason = "tests may unwrap [see the standard]"\n)]'
 PY_BASE = "import pytest\n\n\ndef test_a():\n    assert f() == pytest.approx(1.0, abs=1e-9)\n"
 
 PYPROJECT = '[project]\nname = "x"\n\n[tool.ruff]\nline-length = 100\n\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
@@ -147,6 +155,13 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("vitest thresholds lowered", {"vitest.config.ts": "      thresholds: { statements: 97, branches: 92, functions: 98, lines: 98 },\n"}, {"vitest.config.ts": "      thresholds: { statements: 97, branches: 80, functions: 98, lines: 98 },\n"}, "chore: x", True),
     ("edits a binary fixture", {"tests/data/ephe/sepl_18.se1": "SE\x00\x01\x02data"}, {"tests/data/ephe/sepl_18.se1": "SE\x00\x01\x03data"}, "test: x", True),
     ("edits an unknown-extension fixture", {"tests/fixtures/a.custom": "1\n"}, {"tests/fixtures/a.custom": "2\n"}, "test: x", True),
+    # golden files named rather than kept in golden/ (#52)
+    ("edits goldens.json", {"crates/export/tests/goldens.json": "{\"a\": 1}\n"}, {"crates/export/tests/goldens.json": "{\"a\": 2}\n"}, "test: x", True),
+    ("edits goldens.json with a trailer", {"crates/export/tests/goldens.json": "{\"a\": 1}\n"}, {"crates/export/tests/goldens.json": "{\"a\": 2}\n"}, "test: x\n\nTest-Change: new font metrics, reviewed in #9\n", False),
+    ("deletes golden.json", {"tests/golden.json": "{}\n"}, {"tests/golden.json": None}, "test: x", True),
+    ("edits a file under goldens/", {"tests/goldens/a.svg": "<svg/>\n"}, {"tests/goldens/a.svg": "<svg></svg>\n"}, "test: x", True),
+    ("adds goldens.json", {"a.txt": "a\n"}, {"tests/goldens.json": "{}\n"}, "test: x", False),
+    ("a file that only mentions golden isn't a fixture", {"src/golden-hour.json": "1\n"}, {"src/golden-hour.json": "2\n"}, "feat: x", False),
     ("Rust src orb with tolerance-free change", {"src/lib.rs": "pub fn f() -> u8 { 1 }\n"}, {"src/lib.rs": "pub fn f() -> u8 { 2 }\n"}, "fix: x", False),
     # Rust unit tests inside src/ (#37)
     ("src/ test module: assertion bound raised", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("< 1e-9", "< 1e-1")}, "test: x", True),
@@ -159,6 +174,8 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("orb above a src/ test module is domain data", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("orb: 8.0", "orb: 9.0")}, "feat: x", False),
     ("assert above a src/ test module is domain code", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("n >= 100", "n >= 10")}, "feat: x", False),
     ("orb below a src/ test module is domain data", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("orb: 6.0", "orb: 7.0")}, "feat: x", False),
+    ("src/ test module below a multi-line attribute", {"src/a.rs": RS_SRC.replace("#[allow(clippy::unwrap_used)]", RS_LONG_ATTR)}, {"src/a.rs": RS_SRC.replace("#[allow(clippy::unwrap_used)]", RS_LONG_ATTR).replace("epsilon = 1e-9", "epsilon = 1e-1")}, "test: x", True),
+    ("orb below a test module that ends in a comment", {"src/a.rs": RS_SRC.replace("}\n\nfn after", "} // mod tests\n\nfn after")}, {"src/a.rs": RS_SRC.replace("}\n\nfn after", "} // mod tests\n\nfn after").replace("orb: 6.0", "orb: 7.0")}, "feat: x", False),
     ("cfg(test) on a fn doesn't open a module", {"src/a.rs": "#[cfg(test)]\nfn h() {}\nmod m {\n    fn f() { g(Aspect { orb: 8.0 }); }\n}\n"}, {"src/a.rs": "#[cfg(test)]\nfn h() {}\nmod m {\n    fn f() { g(Aspect { orb: 9.0 }); }\n}\n"}, "feat: x", False),
     # allowed
     ("trailer explains it", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "it.skip('subs'")}, "test: x\n\nTest-Change: flaky upstream, tracked in #12\n", False),
@@ -187,6 +204,21 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("rename test body only", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("expect(add(1, 2)).toBe(3)", "expect(add(2, 2)).toBe(4)")}, "test: x", False),
 ]
 
+# (name, Rust source, the lines rust_test_lines must return) (#53)
+MODULE_CASES: list[tuple[str, str, set[int]]] = [
+    ("a string that ends in r, above the module", 'fn a() { v["r"]; }\n#[cfg(test)]\nmod tests {\n    let tol = 1;\n}\n', {3, 4, 5}),
+    ("a string that ends in a word r, above the module", 'fn a() { v["bad r"]; }\n#[cfg(test)]\nmod tests {\n    let tol = 1;\n}\n', {3, 4, 5}),
+    ("a string that ends in r, in the module", '#[cfg(test)]\nmod tests {\n    let a = j["r"];\n}\nfn dom() { let orb = 3; }\n', {2, 3, 4}),
+    ("a multi-line attribute", "#[cfg(test)]\n#[allow(\n    clippy::unwrap_used,\n    clippy::float_cmp\n)]\nmod tests {\n    let tol = 1;\n}\n", {6, 7, 8}),
+    ("a block comment before mod", "#[cfg(test)]\n/* why\n   not */\nmod tests {\n    let tol = 1;\n}\n", {4, 5, 6}),
+    ("a comment after the closing brace", "#[cfg(test)]\nmod tests {\n    let tol = 1;\n} // mod tests\nfn dom() { let orb = 3; }\n", {2, 3, 4}),
+    ("braces in chars, strings and comments", "#[cfg(test)]\nmod tests {\n    let a = ('}', b'}', '\\'', \"}\\\"}\", '\"'); // }\n    /* } /* } */ } */\n    let b = br##\"}\"#}\"##;\n}\nfn dom<'a>(x: &'a str) {}\n", {2, 3, 4, 5, 6}),
+    ("a test module in a doc comment", "/// #[cfg(test)]\n/// mod tests {\nfn dom() { let orb = 3; }\n", set()),
+    ("a one-line module", "#[cfg(test)]\nmod t { fn a() {} }\nfn dom() {}\n", {2}),
+    ("a module in its own file", "#[cfg(test)]\nmod tests;\nfn dom() { let orb = 3; }\n", set()),
+    ("an unclosed module runs to the end", "#[cfg(test)]\nmod tests {\n    let tol = 1;", {2, 3}),
+]
+
 DOD_BASE = "# Spec\n\n## 9. Definition of Done\n\n- [ ] Parses dates.\n- [x] Old box without evidence.\n"
 DOD_CASES: list[tuple[str, str, bool]] = [
     ("tick without evidence", DOD_BASE.replace("- [ ] Parses dates.", "- [x] Parses dates."), True),
@@ -211,6 +243,12 @@ def check_tamper(case: tuple[str, dict, dict, str, bool]) -> str | None:
     return None
 
 
+def check_modules(case: tuple[str, str, set[int]]) -> str | None:
+    name, source, want = case
+    got = HOOK.rust_test_lines(source)
+    return None if got == want else f"rust_test_lines: {name}: expected {sorted(want)}, got {sorted(got)}"
+
+
 def check_dod(case: tuple[str, str, bool]) -> str | None:
     name, text, refused = case
     d = repo({"plinth/specs/a.nlspec.md": DOD_BASE})
@@ -223,7 +261,7 @@ def check_dod(case: tuple[str, str, bool]) -> str | None:
 
 # Each case has its own repo and spends its time in git, so they run side by side.
 with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
-    results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES)]
+    results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES), *map(check_modules, MODULE_CASES)]
 failures: list[str] = [r for r in results if r]
 
 # --all audits the whole file, including the old box.
@@ -244,7 +282,7 @@ subprocess.run(["git", "merge", "--no-commit", "--no-ff", "main"], cwd=d, captur
 if tamper(d, "Merge branch 'main' into feat") != 0:
     failures.append("test-tamper: merging main into a branch: expected ALLOW")
 
-total = len(CASES) + len(DOD_CASES) + 2
+total = len(CASES) + len(DOD_CASES) + len(MODULE_CASES) + 2
 if failures:
     print("\n".join(failures))
     print(f"FAIL: {len(failures)} of {total}")
