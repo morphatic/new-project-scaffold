@@ -29,6 +29,12 @@ PUSH = ROOT / "templates" / "github" / "hooks" / "no-push-to-protected.sh"
 LEFTHOOK = shutil.which("lefthook") or sys.exit("lefthook not found: pnpm add -g lefthook")
 
 
+# A global core.fsmonitor=true starts a background watcher (about 46 MB) in every
+# repo git touches, and it outlives the repo. Hundreds of test repos ran this
+# machine out of memory, so it's off for everything started from here.
+os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.fsmonitor", GIT_CONFIG_VALUE_0="false")
+WORK = tempfile.TemporaryDirectory(prefix="gates-", ignore_cleanup_errors=True)  # removed on exit
+
 sys.dont_write_bytecode = True  # new-project copies templates/github whole, __pycache__ included
 _spec = importlib.util.spec_from_file_location("test_tamper", TAMPER)
 HOOK = importlib.util.module_from_spec(_spec)
@@ -40,7 +46,7 @@ def sh(cwd: Path, *args: str) -> None:
 
 
 def repo(files: dict[str, str]) -> Path:
-    d = Path(tempfile.mkdtemp(prefix="gates-"))
+    d = Path(tempfile.mkdtemp(dir=WORK.name))
     sh(d, "git", "init", "-q", "-b", "main")
     sh(d, "git", "config", "user.email", "t@t")
     sh(d, "git", "config", "user.name", "t")
@@ -240,7 +246,8 @@ DOD_CASES: list[tuple[str, str, bool]] = [
 
 
 # (name, branch checked out, `git push` arguments, refused). The remote has main
-# and develop, one commit behind the local branches; it has no master or feat/x.
+# and develop, one commit behind the local branches, and `old`; it has no master
+# or feat/x. There is a local tag v1.
 PUSH_CASES: list[tuple[str, str, list[str], bool]] = [
     ("feature branch", "feat/x", ["origin", "feat/x"], False),
     ("HEAD", "feat/x", ["-u", "origin", "HEAD"], False),
@@ -257,9 +264,13 @@ PUSH_CASES: list[tuple[str, str, list[str], bool]] = [
     ("from main", "main", ["origin", "main"], True),
     ("from develop", "develop", ["origin", "develop"], True),
     ("from main to a feature branch", "main", ["origin", "main:feat/y"], True),
+    ("a tag, from main", "main", ["origin", "v1"], False),
+    ("deleting an unprotected branch, from main", "main", ["origin", "--delete", "old"], False),
+    ("deleting develop, from main", "main", ["origin", "--delete", "develop"], True),
     # A new project's first push: the branch isn't on the remote yet.
     ("creating a protected branch from itself", "master", ["-u", "origin", "master"], False),
     ("creating a protected branch from a feature branch", "feat/x", ["origin", "HEAD:master"], False),
+    ("creating a protected branch with its tags", "master", ["origin", "master", "--tags"], False),
     ("creating one, updating another", "master", ["origin", "master", "main"], True),
 ]
 
@@ -267,7 +278,17 @@ PUSH_CASES: list[tuple[str, str, list[str], bool]] = [
 # Pushes go through lefthook with the shipped lefthook.yml: it skips a pre-push
 # command when the checked-out branch has nothing left to push, so each case
 # also runs with that branch already on the remote.
-PUSH_RUNS = [(case, pushed) for case in PUSH_CASES for pushed in (False, True) if not pushed or case[1] in ("feat/x", "main")]
+PUSH_RUNS = [(case, pushed) for case in PUSH_CASES for pushed in (False, True) if not pushed or case[1] == "feat/x"]
+# From a main that is level with the remote.
+PUSH_RUNS += [
+    (("nothing to push", "main", ["origin", "main"], False), True),
+    (("a tag", "main", ["origin", "v1"], False), True),
+    (("--tags", "main", ["origin", "--tags"], False), True),
+    (("deleting an unprotected branch", "main", ["origin", "--delete", "old"], False), True),
+    (("deleting develop", "main", ["origin", "--delete", "develop"], True), True),
+    (("another branch's commits to develop", "main", ["origin", "feat/x:develop"], True), True),
+    (("main to a feature branch", "main", ["origin", "main:feat/y"], True), True),
+]
 
 
 def check_push(run: tuple[tuple[str, str, list[str], bool], bool]) -> str | None:
@@ -278,10 +299,15 @@ def check_push(run: tuple[tuple[str, str, list[str], bool], bool]) -> str | None
         "lefthook.yml": (ROOT / "templates" / "lefthook.yml").read_text(encoding="utf-8"),
         **{f".github/{rel}": p.read_text(encoding="utf-8") for rel, p in files.items()},
     })
+    for hook in (d / ".github" / "hooks").iterdir():
+        hook.chmod(0o755)
+    sh(d, "git", "add", "-A")
+    sh(d, "git", "commit", "-q", "--amend", "--no-edit", "--no-verify")  # the modes, off Windows
     remote = d / ".git" / "remote.git"
     sh(d, "git", "init", "-q", "--bare", "-b", "trunk", str(remote))
     sh(d, "git", "remote", "add", "origin", str(remote))
-    sh(d, "git", "push", "-q", "origin", "main", "main:develop", "--no-verify")
+    sh(d, "git", "push", "-q", "origin", "main", "main:develop", "main:old", "--no-verify")
+    sh(d, "git", "tag", "v1")
     stage(d, {"a.txt": "b\n"})
     sh(d, "git", "commit", "-qm", "feat: b", "--no-verify")
     for b in ("develop", "master", "feat/x"):
@@ -341,7 +367,7 @@ def check_dod(case: tuple[str, str, bool]) -> str | None:
 
 
 # Each case has its own repo and spends its time in git, so they run side by side.
-with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+with ThreadPoolExecutor(max_workers=4) as pool:
     results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES), *pool.map(check_push, PUSH_RUNS), *map(check_modules, MODULE_CASES)]
 failures: list[str] = [r for r in results if r] + check_push_wiring()
 

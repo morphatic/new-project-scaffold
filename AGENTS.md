@@ -23,7 +23,7 @@ Branching model: trunk-based (`main` only).
 - **Never commit or push directly to `main`.** lefthook hooks block both. Use `feat/<slug>`, `fix/<slug>`, `chore/`, `docs/`, etc., and open a PR with `gh pr create --base main --fill`.
 - **Conventional Commits**, enforced by the commit-msg hook. See `.gitmessage`.
 - **Wait for CI to pass before merging.** `gh pr checks --watch <num>`. Never use `--admin` to bypass.
-- `main` is protected on GitHub with the settings `setup-github.sh --trunk-only` gives other repos: PRs only, `CI (required check)` green and up to date, squash merges only, admins included. They were applied by hand. Don't run `templates/github/setup-github.sh` on this repo: from there it looks for workflows in `templates/`, finds none unpinned, and turns on SHA-pin enforcement, which stops this repo's CI.
+- `main` is protected on GitHub: PRs only, `CI (required check)` green and up to date, squash merges only, admins included. They were applied by hand. Don't run `templates/github/setup-github.sh` on this repo: from there it looks for workflows in `templates/`, finds none unpinned, and turns on SHA-pin enforcement, which stops this repo's CI.
 
 ## Testing discipline
 

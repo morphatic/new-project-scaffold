@@ -51,7 +51,7 @@ Only when Morgan has decided to move the repo from `main` + `develop` to `main` 
 2. **Make `main` the default branch:** `gh repo edit --default-branch main`.
 3. **Merge the standards PR** into `main`, with every workflow targeting `main`.
 4. **Run** `bash .github/setup-github.sh --trunk-only`. It stops, changing nothing, if step 1 was missed.
-5. **Point open PRs at `main`** (`gh pr edit <n> --base main`), then delete `develop` with `gh api -X DELETE 'repos/{owner}/{repo}/git/refs/heads/develop'` (the pre-push hook refuses `git push --delete`). Its "Protect develop" ruleset (or classic protection) blocks that, so remove it first. Deleting a PR's base branch closes the PR.
+5. **Point open PRs at `main`** (`gh pr edit <n> --base main`), then delete `develop` with `gh api -X DELETE 'repos/{owner}/{repo}/git/refs/heads/develop'` (the pre-push hook refuses `git push --delete`). Delete the local `develop` in every clone too: the hook allows creating a protected branch the remote lacks, so a stale clone could push it back. Its "Protect develop" ruleset (or classic protection) blocks that, so remove it first. Deleting a PR's base branch closes the PR.
 6. **Run the script again.** It skips SHA-pinning enforcement while `develop`'s old workflows are unpinned.
 
 ## 4. Mark synced, verify, open the PR

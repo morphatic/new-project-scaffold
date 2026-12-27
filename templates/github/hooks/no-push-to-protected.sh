@@ -1,32 +1,33 @@
 #!/usr/bin/env bash
-# Refuse pushes to a protected branch (main, master, develop), and pushes made
-# while one is checked out. Invoked by lefthook pre-push.
+# Refuse pushes that change a protected branch (main, master, develop) on the
+# remote, and pushes of commits made while one is checked out. Invoked by
+# lefthook pre-push.
 #
 # Reads git's pre-push lines on stdin ("<local ref> <local sha> <remote ref>
 # <remote sha>"), so `git push origin HEAD:main` from a feature branch is
-# refused too. lefthook.yml must set `use_stdin: true` (without it stdin is empty
-# and only the checked-out branch is looked at) and the `files` line (without it
-# lefthook skips this hook once the branch is pushed). GitHub's branch protection
-# is the second line, but not for an account its ruleset lets through.
+# refused too. lefthook.yml must set `use_stdin: true` and the `files` line
+# (without it lefthook skips this hook once the branch is pushed). GitHub's
+# branch protection is the second line, but not for an account its ruleset lets
+# through.
 #
-# Creating a protected branch the remote doesn't have yet is allowed: that is a
-# new project's first push.
+# Allowed from anywhere: tags, deleting an unprotected branch, and creating a
+# protected branch the remote doesn't have yet (a new project's first push).
 set -u
 
 is_protected() { [[ "$1" =~ ^(main|master|develop)$ ]]; }
 
 updates=""      # protected branches this push would change or delete
-creates=0       # protected branches it would create
-others=0        # everything else
+commits=0       # pushes commits to an unprotected branch
+lines=0
 if [[ ! -t 0 ]]; then
-  while read -r _ _ remote_ref remote_sha; do
+  while read -r _ local_sha remote_ref remote_sha; do
     [[ -z "${remote_ref:-}" ]] && continue
+    lines=1
+    [[ "$remote_ref" == refs/heads/* ]] || continue
     name="${remote_ref#refs/heads/}"
     if ! is_protected "$name"; then
-      others=1
-    elif [[ "$remote_sha" =~ ^0+$ ]]; then
-      creates=1
-    else
+      [[ "$local_sha" =~ ^0+$ ]] || commits=1
+    elif [[ ! "$remote_sha" =~ ^0+$ ]]; then
       updates="${updates:+$updates, }$name"
     fi
   done
@@ -34,8 +35,12 @@ fi
 
 branch=$(git symbolic-ref --short HEAD 2>/dev/null || echo "")
 
-if is_protected "$branch"; then
-  [[ $creates -eq 1 && $others -eq 0 && -z "$updates" ]] && exit 0
+# No lines: nothing to push. But a lefthook.yml from before standards 3.0.1
+# passes neither stdin nor an argument, and then the branch is all there is.
+old_config=0
+[[ $lines -eq 0 && $# -eq 0 ]] && old_config=1
+
+if is_protected "$branch" && [[ -n "$updates" || $commits -eq 1 || $old_config -eq 1 ]]; then
   echo "Refusing push: current branch is protected ($branch)." >&2
   echo "" >&2
   echo "You shouldn't have local commits on $branch. If you do, the usual fix:" >&2

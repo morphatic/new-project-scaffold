@@ -28,6 +28,6 @@ pre-push:
       # branch has nothing left to push, whatever is being pushed
       # (lefthook issue 1612), so `git push origin HEAD:main` passed
       # once the branch itself was pushed. A `files` list that is never empty,
-      # used in `run`, turns that off. The script ignores the argument.
+      # used in `run`, turns that off. The script only checks that it got one.
       files: git ls-files lefthook.yml
       run: .github/hooks/no-push-to-protected.sh {files}
