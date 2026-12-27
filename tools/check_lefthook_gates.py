@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
 check_lefthook_gates.py — regression checks for the scaffold's git-level gates:
-templates/github/hooks/test-tamper.py and dod-evidence.py.
+templates/github/hooks/test-tamper.py, dod-evidence.py and
+no-push-to-protected.sh.
 
-Builds throwaway git repos, stages a change, and asserts whether each check
-refuses it. Run after changing either script:
+Builds throwaway git repos, stages a change or pushes to a local remote, and
+asserts whether each check refuses it. Run after changing any of them:
 
     python3 tools/check_lefthook_gates.py
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TAMPER = ROOT / "templates" / "github" / "hooks" / "test-tamper.py"
 DOD = ROOT / "templates" / "github" / "hooks" / "dod-evidence.py"
+PUSH = ROOT / "templates" / "github" / "hooks" / "no-push-to-protected.sh"
 
 
 sys.dont_write_bytecode = True  # new-project copies templates/github whole, __pycache__ included
@@ -234,6 +237,65 @@ DOD_CASES: list[tuple[str, str, bool]] = [
 ]
 
 
+# (name, branch checked out, `git push` arguments, refused). The remote has main
+# and develop, one commit behind the local branches; it has no master or feat/x.
+PUSH_CASES: list[tuple[str, str, list[str], bool]] = [
+    ("feature branch", "feat/x", ["origin", "feat/x"], False),
+    ("HEAD", "feat/x", ["-u", "origin", "HEAD"], False),
+    ("names that only contain main or develop", "feat/x", ["origin", "HEAD:feat/main", "HEAD:main-menu", "HEAD:fix/develop"], False),
+    ("a tag named main", "feat/x", ["origin", "HEAD:refs/tags/main"], False),
+    ("HEAD:main (#63)", "feat/x", ["origin", "HEAD:main"], True),
+    ("full ref", "feat/x", ["origin", "HEAD:refs/heads/develop"], True),
+    ("forced", "feat/x", ["origin", "+feat/x:main"], True),
+    ("another local branch", "feat/x", ["origin", "main"], True),
+    ("protected ref after an allowed one", "feat/x", ["origin", "feat/x", "HEAD:main"], True),
+    ("--all", "feat/x", ["origin", "--all"], True),
+    ("deleting develop", "feat/x", ["origin", "--delete", "develop"], True),
+    ("detached HEAD", "--detach", ["origin", "HEAD:main"], True),
+    ("from main", "main", ["origin", "main"], True),
+    ("from develop", "develop", ["origin", "develop"], True),
+    ("from main to a feature branch", "main", ["origin", "main:feat/y"], True),
+    # A new project's first push: the branch isn't on the remote yet.
+    ("creating a protected branch from itself", "master", ["-u", "origin", "master"], False),
+    ("creating a protected branch from a feature branch", "feat/x", ["origin", "HEAD:master"], False),
+    ("creating one, updating another", "master", ["origin", "master", "main"], True),
+]
+
+
+def check_push(case: tuple[str, str, list[str], bool]) -> str | None:
+    name, branch, args, refused = case
+    d = repo({"a.txt": "a\n"})
+    remote, hooks = d / ".git" / "remote.git", d / ".git" / "gate"
+    sh(d, "git", "init", "-q", "--bare", "-b", "trunk", str(remote))
+    sh(d, "git", "remote", "add", "origin", str(remote))
+    sh(d, "git", "push", "-q", "origin", "main", "main:develop", "--no-verify")
+    stage(d, {"a.txt": "b\n"})
+    sh(d, "git", "commit", "-qm", "feat: b", "--no-verify")
+    for b in ("develop", "master", "feat/x"):
+        sh(d, "git", "branch", b)
+    sh(d, "git", "switch", "-q", branch)
+    hooks.mkdir()
+    (hooks / "pre-push").write_bytes(PUSH.read_bytes())
+    (hooks / "pre-push").chmod(0o755)
+    p = subprocess.run(["git", "-c", f"core.hooksPath={hooks.as_posix()}", "push", *args], cwd=d, capture_output=True, text=True)
+    # A push that fails for another reason is a failure either way.
+    if (p.returncode != 0) != refused or ("Refusing push" in p.stderr) != refused:
+        return f"no-push-to-protected: {name}: expected {'REFUSE' if refused else 'ALLOW'}, rc={p.returncode}: {p.stderr.strip()[:200]}"
+    return None
+
+
+def check_push_wiring() -> list[str]:
+    """Without `use_stdin` lefthook hands the hook an empty stdin, and it sees no destination."""
+    out = []
+    for name in ("lefthook.yml", "templates/lefthook.yml"):
+        block = re.search(r"^    no-push-to-protected:\n((?:      .*\n)+)", (ROOT / name).read_text(encoding="utf-8"), re.M)
+        if not block or "use_stdin: true" not in block[1]:
+            out.append(f"{name}: no-push-to-protected needs `use_stdin: true`")
+    if (ROOT / ".github/hooks/no-push-to-protected.sh").read_bytes() != PUSH.read_bytes():
+        out.append(".github/hooks/no-push-to-protected.sh differs from the template")
+    return out
+
+
 def check_tamper(case: tuple[str, dict, dict, str, bool]) -> str | None:
     name, base, change, msg, refused = case
     d = repo(base)
@@ -262,8 +324,8 @@ def check_dod(case: tuple[str, str, bool]) -> str | None:
 
 # Each case has its own repo and spends its time in git, so they run side by side.
 with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
-    results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES), *map(check_modules, MODULE_CASES)]
-failures: list[str] = [r for r in results if r]
+    results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES), *pool.map(check_push, PUSH_CASES), *map(check_modules, MODULE_CASES)]
+failures: list[str] = [r for r in results if r] + check_push_wiring()
 
 # --all audits the whole file, including the old box.
 d = repo({"plinth/specs/a.nlspec.md": DOD_BASE})
@@ -283,7 +345,7 @@ subprocess.run(["git", "merge", "--no-commit", "--no-ff", "main"], cwd=d, captur
 if tamper(d, "Merge branch 'main' into feat") != 0:
     failures.append("test-tamper: merging main into a branch: expected ALLOW")
 
-total = len(CASES) + len(DOD_CASES) + len(MODULE_CASES) + 2
+total = len(CASES) + len(DOD_CASES) + len(MODULE_CASES) + len(PUSH_CASES) + 3 + 2
 if failures:
     print("\n".join(failures))
     print(f"FAIL: {len(failures)} of {total}")

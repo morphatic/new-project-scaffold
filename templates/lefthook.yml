@@ -71,6 +71,7 @@ commit-msg:
 pre-push:
   commands:
     no-push-to-protected:
+      use_stdin: true
       run: .github/hooks/no-push-to-protected.sh
     docs-only-push:
       use_stdin: true
