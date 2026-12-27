@@ -102,6 +102,10 @@ The `pyproject.toml` sections the bootstrap writes — treat these as the baseli
 target-version = "py312"
 line-length = 100
 src = ["src", "tests"]
+# Synced from new-project-scaffold, not this project's code. force-exclude
+# makes the exclusion hold when the pre-commit hook passes files by name.
+extend-exclude = [".github/hooks"]
+force-exclude = true
 
 [tool.ruff.lint]
 select = [

@@ -49,7 +49,7 @@ Usage:
 This replaces the Claude-only `tdd-guard` hook with a git-level check that
 binds every agent and human, and extends it to cases 2-5.
 """
-# cspell:ignore xtest ulps rtol allclose adoc morphatic pytestmark vitest vite addopts norecursedirs testpaths bautotests ARCSEC
+# cspell:ignore xtest ulps rtol allclose adoc morphatic pytestmark vitest vite addopts norecursedirs testpaths bautotests ARCSEC basedpyright
 from __future__ import annotations
 
 import re
@@ -130,6 +130,10 @@ RUNNER_SELECTION = re.compile(
     r"\b(exclude|testPathIgnorePatterns|testIgnore|addopts|norecursedirs|testpaths)\b"
     r"|--deselect|--ignore\b|(^|\s)-k\s|\bautotests\s*=\s*false|^\s*test\s*=\s*false"
 )
+# pyproject.toml tables that only configure a linter or type checker. An
+# `exclude` there picks what gets linted, not which tests run (#42).
+LINT_TABLE = re.compile(r"tool\.(ruff|mypy|pyright|basedpyright|black|isort)(\.|$)")
+TOML_HEADER = re.compile(r"\s*\[\[?\s*([\w.-]+)\s*\]\]?\s*(?:#.*)?$")
 PKG_TEST_SCRIPT = re.compile(r'^\s*"test(:[\w-]+)?"\s*:')
 
 TEST_DEF = re.compile(
@@ -242,6 +246,34 @@ def rust_test_lines(source: str) -> set[int]:
         elif line.strip() and not line.lstrip().startswith(("#[", "//")):
             armed = False  # the attribute was on a fn, a use, ...
     return inside
+
+
+def lint_table_lines(source: str) -> set[int]:
+    """1-based numbers of the lines of a pyproject.toml that sit in a linter's
+    or type checker's table. A `[` line that isn't a plain header (a quoted
+    key, an array element) ends the table, so doubt means "not a lint table"."""
+    inside: set[int] = set()
+    in_lint = False
+    for n, line in enumerate(source.split("\n"), 1):
+        if line.lstrip().startswith("["):
+            m = TOML_HEADER.match(line)
+            in_lint = bool(m and LINT_TABLE.match(m.group(1)))
+        elif in_lint:
+            inside.add(n)
+    return inside
+
+
+def runner_config_added(path: str, d: dict) -> list[str]:
+    """The added lines of a runner config that could choose which tests run."""
+    if not path.endswith("pyproject.toml") or not any(RUNNER_SELECTION.search(l) for l in d["added"]):
+        return d["added"]
+    lint = lint_table_lines(git("cat-file", "blob", d["blobs"][1]))
+    return [
+        line
+        for (_removed, added), (_old, new) in zip(d["hunks"], d["starts"])
+        for n, line in enumerate(added, new)
+        if n not in lint
+    ]
 
 
 def parse_diff(diff: str) -> dict[str, dict]:
@@ -480,7 +512,7 @@ def find_problems(diff: str, name_status: str) -> list[str]:
             if removed_defs > added_defs:
                 problems.append(f"{path}: {removed_defs - added_defs} test definition(s) removed")
         if RUNNER_CONFIG.search(path):
-            for line in d["added"]:
+            for line in runner_config_added(path, d):
                 if RUNNER_SELECTION.search(line) and not line.lstrip().startswith(("#", "//")):
                     problems.append(f"{path}: changes which tests run: {line.strip()[:80]}")
         if path.endswith("package.json"):
