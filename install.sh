@@ -15,6 +15,8 @@
 #     names are owned here and replaced; everything else Claude Code wrote
 #     (plugins, status line, UI choices) is kept. Backed up before writing.
 #   - Deletes retired files listed in user/retired.txt.
+#   - Registers the weekly Cargo cleanup (tools/prune_cargo_targets.py) as a
+#     Windows scheduled task. Skipped on other systems.
 #   - Pins the user-scope MCP servers listed in user/mcp-servers.json,
 #     keeping each server's stored env/headers. Claude Code refuses this
 #     step inside one of its own sessions (by design), so when an agent
@@ -99,6 +101,11 @@ echo "Merging settings -> $CLAUDE_DIR/settings.json"
 echo "Removing retired files"
 "$PYTHON" "$SCRIPT_DIR/tools/install_user_env.py" retire ${DRY_FLAG[@]+"${DRY_FLAG[@]}"}
 
+# Not fatal: the rest of the install doesn't depend on it.
+echo "Scheduling the weekly Cargo cleanup"
+TASK_STATUS=0
+"$PYTHON" "$SCRIPT_DIR/tools/install_user_env.py" schedule ${DRY_FLAG[@]+"${DRY_FLAG[@]}"} || TASK_STATUS=$?
+
 # Last, and not fatal: a skipped or failed MCP pin must not stop the rest.
 echo "Pinning MCP servers (via 'claude mcp')"
 MCP_STATUS=0
@@ -111,6 +118,9 @@ else
   echo "Done. Start a new Claude Code thread to pick up settings, hooks and agents."
 fi
 if [[ $MCP_STATUS -ne 0 ]]; then
-  echo "Note: the MCP step did not complete (see above). Everything else was installed."
-  exit "$MCP_STATUS"
+  echo "Note: the MCP step did not complete (see above)."
 fi
+if [[ $TASK_STATUS -ne 0 ]]; then
+  echo "Note: the weekly Cargo cleanup was not scheduled (see above)."
+fi
+exit $(( MCP_STATUS > TASK_STATUS ? MCP_STATUS : TASK_STATUS ))

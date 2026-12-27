@@ -5,6 +5,7 @@ install_user_env.py — the JSON-merging half of install.sh.
     python3 tools/install_user_env.py settings [--dry-run]
     python3 tools/install_user_env.py mcp      [--dry-run]
     python3 tools/install_user_env.py retire   [--dry-run]
+    python3 tools/install_user_env.py schedule [--dry-run]
 
 settings
     Merges user/settings.json (the managed fragment) into
@@ -32,8 +33,15 @@ mcp
 retire
     Deletes the ~/.claude files listed in user/retired.txt.
 
+schedule
+    Registers tools/prune_cargo_targets.py as a weekly Windows scheduled task
+    for the current user (no admin rights). It runs from this checkout, so
+    editing the script needs no reinstall. Skipped on other systems, and in a
+    sandboxed run (CLAUDE_CONFIG_DIR set), because a task is machine-wide.
+
 Never prints a value from env, headers or any other field it does not own.
 """
+# cspell:ignore pythonw
 from __future__ import annotations
 
 import datetime as dt
@@ -242,11 +250,72 @@ def cmd_retire(dry_run: bool) -> int:
     return 0
 
 
+TASK_NAME = "Prune Cargo targets"
+# Part of the task's description, so a change here re-registers the task.
+TASK_WHEN = "Sundays at 04:00, or at the next chance if the PC was off"
+
+# Values arrive as TASK_* variables, so no path is ever quoted into PowerShell.
+# Prints "same" if the task already matches; registers it only if TASK_WRITE=1.
+TASK_SCRIPT = """
+$ErrorActionPreference = 'Stop'
+$old = Get-ScheduledTask -TaskName $env:TASK_NAME -TaskPath '\\' -ErrorAction SilentlyContinue
+if ($old -and $old.Description -eq $env:TASK_DESC -and $old.Actions[0].Execute -eq $env:TASK_EXE `
+    -and $old.Actions[0].Arguments -eq $env:TASK_ARGS) { 'same'; exit 0 }
+if ($env:TASK_WRITE -ne '1') { 'different'; exit 0 }
+$action = New-ScheduledTaskAction -Execute $env:TASK_EXE -Argument $env:TASK_ARGS
+$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '04:00'
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+Register-ScheduledTask -TaskName $env:TASK_NAME -TaskPath '\\' -Description $env:TASK_DESC `
+    -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+'registered'
+"""
+
+
+def cmd_schedule(dry_run: bool) -> int:
+    if sys.platform != "win32":
+        print("  = not Windows: skipped")
+        return 0
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        print("  = CLAUDE_CONFIG_DIR is set: skipped")
+        return 0
+    # pythonw runs without a console window.
+    exe = Path(sys.executable).with_name("pythonw.exe")
+    if not exe.is_file():
+        print(f"  ! {exe} not found; task not registered")
+        return 1
+    script = str(REPO / "tools" / "prune_cargo_targets.py").replace("/", "\\")
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", TASK_SCRIPT],
+        env={
+            **os.environ,
+            "TASK_NAME": TASK_NAME,
+            "TASK_DESC": f"Clears oversized Cargo dev builds under ~/dev. {TASK_WHEN}. From new-project-scaffold.",
+            "TASK_EXE": str(exe).replace("/", "\\"),
+            "TASK_ARGS": f'"{script}"',
+            "TASK_WRITE": "0" if dry_run else "1",
+        },
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    result = proc.stdout.strip()
+    if proc.returncode != 0 or result not in ("same", "different", "registered"):
+        print(f"  ! task not registered: {' '.join(proc.stderr.split())[:300]}")
+        return 1
+    if result == "same":
+        print(f"  = task '{TASK_NAME}' (unchanged)")
+    else:
+        print(f"  {'~' if dry_run else '+'} task '{TASK_NAME}': {TASK_WHEN}" + (" (would register)" if dry_run else ""))
+    return 0
+
+
 def main() -> int:
     args = sys.argv[1:]
     dry_run = "--dry-run" in args
     args = [a for a in args if a != "--dry-run"]
-    commands = {"settings": cmd_settings, "mcp": cmd_mcp, "retire": cmd_retire}
+    commands = {"settings": cmd_settings, "mcp": cmd_mcp, "retire": cmd_retire, "schedule": cmd_schedule}
     if len(args) != 1 or args[0] not in commands:
         print(__doc__)
         return 2

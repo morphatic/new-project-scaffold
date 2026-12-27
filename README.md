@@ -24,6 +24,7 @@ Then start a new Claude Code thread: settings, hooks and agents are read at sess
 | `user/settings.json` | `~/.claude/settings.json` | **merged**: each top-level key in the fragment is owned here and replaced (`env` is merged key by key); keys Claude Code writes itself (plugins, status line, UI) are kept. Backed up first. `{{CLAUDE_DIR}}` and `{{LEFTHOOK_BIN}}` are filled in for this machine. |
 | `user/mcp-servers.json` | `~/.claude.json` (user-scope MCP servers) | `command`/`args` pinned via `claude mcp add-json` on stdin; each server's stored `env`/headers are kept and never printed. `.claude.json` is backed up first, and a failed add is rolled back. Claude Code refuses this step inside its own sessions, so when an agent runs `install.sh` it is skipped with the command to run from your terminal. |
 | `user/retired.txt` | — | listed files are deleted from `~/.claude/` |
+| `tools/prune_cargo_targets.py` | Windows Task Scheduler, `Prune Cargo targets` | registered as a weekly task that runs the script from this checkout (see [Weekly Cargo cleanup](#weekly-cargo-cleanup)). Skipped on other systems. |
 
 The JSON half lives in `tools/install_user_env.py`.
 
@@ -239,6 +240,20 @@ To use `/spec-quick` in a non-scaffolded project, copy it from `templates/claude
 
 ---
 
+## Weekly Cargo cleanup
+
+Cargo never deletes old build output, so `target/debug` grows until the disk is full (armilla's reached 138.6 GB in four months, #50). Two things keep it down: the Rust standard trims debug info in dev builds, and a scheduled task on this machine clears what still piles up.
+
+`install.sh` registers `tools/prune_cargo_targets.py` to run on Sundays at 04:00, or at the next chance if the PC was off. For each Cargo project under `~/dev`, worktrees and nested crates included, it removes `target/debug` when that is over 20 GB, and `target/llvm-cov-target/debug` likewise. Nothing else in `target/` is touched. The cost is one full rebuild.
+
+- A repo with a build or test run in progress is skipped, along with its other worktrees, until the next run. A build that starts while its folder is being cleared can fail; run it again.
+- Preview: `python3 tools/prune_cargo_targets.py --dry-run`. Run it now: the same without `--dry-run`. `--limit-gb` and `--root` change the defaults.
+- Log: `%LOCALAPPDATA%\new-project-scaffold\prune_cargo_targets.log`, with what was removed or skipped and the space freed.
+- Stop it: `Unregister-ScheduledTask -TaskName 'Prune Cargo targets'` in PowerShell. The next `install.sh` registers it again.
+- Checks: `python3 tools/check_prune_cargo_targets.py`.
+
+---
+
 ## Keeping projects in sync with the standards
 
 The standards live here; each project carries copies. `templates/standards-manifest.json` lists every synced file and how it syncs:
@@ -361,7 +376,9 @@ The tdd-guard hook needs no per-project setup — it fires on any git repo.
     mcp-servers.json           # pinned user-scope MCP servers
     retired.txt                # files install.sh deletes from ~/.claude/
   tools/
-    install_user_env.py        # settings merge, MCP pins, retirement (called by install.sh)
+    install_user_env.py        # settings merge, MCP pins, retirement, weekly task (called by install.sh)
+    prune_cargo_targets.py     # weekly cleanup of oversized Cargo dev builds
+    check_prune_cargo_targets.py  # its checks (real cargo builds in a temp folder)
     check_merge_guard.py       # merge-guard regression checks
     check_tdd_guard.py         # tdd-guard regression checks
     check_pin_actions.py       # pin_actions regression checks
