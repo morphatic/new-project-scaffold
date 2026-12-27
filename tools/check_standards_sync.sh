@@ -12,6 +12,9 @@
 #   bash tools/check_standards_sync.sh
 #
 # Needs the standards v1 templates (AGENTS.md, plinth/STANDARDS_VERSION).
+# No background file watcher (a global core.fsmonitor=true) in the test repos:
+# each one outlives its repo and holds about 46 MB.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 set -- "$ROOT" "$WORK"

@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """
 check_lefthook_gates.py — regression checks for the scaffold's git-level gates:
-templates/github/hooks/test-tamper.py and dod-evidence.py.
+templates/github/hooks/test-tamper.py, dod-evidence.py and
+no-push-to-protected.sh.
 
-Builds throwaway git repos, stages a change, and asserts whether each check
-refuses it. Run after changing either script:
+Builds throwaway git repos, stages a change or pushes to a local remote, and
+asserts whether each check refuses it. Run after changing any of them:
 
     python3 tools/check_lefthook_gates.py
 """
-# cspell:ignore goldens untick muls backticked pytestmark vitest addopts naddopts regen AYANAMSHA ephe sepl testpaths ntestpaths
+# cspell:ignore goldens untick muls backticked pytestmark vitest vite addopts naddopts regen AYANAMSHA ephe sepl testpaths ntestpaths ARCSEC justfile
 from __future__ import annotations
 
 import importlib.util
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,7 +25,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TAMPER = ROOT / "templates" / "github" / "hooks" / "test-tamper.py"
 DOD = ROOT / "templates" / "github" / "hooks" / "dod-evidence.py"
+PUSH = ROOT / "templates" / "github" / "hooks" / "no-push-to-protected.sh"
+LEFTHOOK = shutil.which("lefthook") or sys.exit("lefthook not found: pnpm add -g lefthook")
 
+
+# A global core.fsmonitor=true starts a background watcher (about 46 MB) in every
+# repo git touches, and it outlives the repo. Hundreds of test repos ran this
+# machine out of memory, so it's off for everything started from here.
+os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.fsmonitor", GIT_CONFIG_VALUE_0="false")
+WORK = tempfile.TemporaryDirectory(prefix="gates-", ignore_cleanup_errors=True)  # removed on exit
 
 sys.dont_write_bytecode = True  # new-project copies templates/github whole, __pycache__ included
 _spec = importlib.util.spec_from_file_location("test_tamper", TAMPER)
@@ -35,7 +46,7 @@ def sh(cwd: Path, *args: str) -> None:
 
 
 def repo(files: dict[str, str]) -> Path:
-    d = Path(tempfile.mkdtemp(prefix="gates-"))
+    d = Path(tempfile.mkdtemp(dir=WORK.name))
     sh(d, "git", "init", "-q", "-b", "main")
     sh(d, "git", "config", "user.email", "t@t")
     sh(d, "git", "config", "user.name", "t")
@@ -62,9 +73,16 @@ def stage(d: Path, files: dict[str, str | None]) -> None:
 def tamper(d: Path, message: str = "test: change") -> int:
     msg = d / ".git" / "MSG"
     msg.write_text(message, encoding="utf-8")
-    return subprocess.run(
-        [sys.executable, str(TAMPER), str(msg)], cwd=d, capture_output=True, text=True
-    ).returncode
+    return run_tamper(d, str(msg))
+
+
+def run_tamper(d: Path, *args: str) -> int:
+    try:
+        p = subprocess.run([sys.executable, str(TAMPER), *args], cwd=d, capture_output=True, text=True, encoding="utf-8", timeout=30)
+    except subprocess.TimeoutExpired:
+        return 98
+    # A Python crash also exits 1; don't count it as a refusal.
+    return 99 if "Traceback" in p.stderr else p.returncode
 
 
 TS_BASE = "describe('a', () => {\n  it('adds', () => { expect(add(1, 2)).toBe(3); });\n  it('subs', () => { expect(sub(3, 1)).toBe(2); });\n});\n"
@@ -97,6 +115,28 @@ PY_BASE = "import pytest\n\n\ndef test_a():\n    assert f() == pytest.approx(1.0
 PYPROJECT = '[project]\nname = "x"\n\n[tool.ruff]\nline-length = 100\n\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
 
 # (name, base files, staged change, commit message, expect refused?)
+TS_TABLE = "it.each`\n  a | b\n  ${1} | ${2}\n`('adds $a', ({ a, b }) => { expect(f(a)).toBe(b); });\n"
+VITEST = """export default defineConfig({
+  test: {
+    globals: true,
+    include: [
+      'src/**/*.{test,spec}.ts',
+      'tests/**/*.test.ts',
+    ],
+    coverage: {
+      include: ['src/**'],
+      thresholds: { statements: 97, lines: 98 },
+    },
+  },
+});
+"""
+PLAYWRIGHT = """export default defineConfig({
+  projects: [
+    { name: 'web' },
+  ],
+});
+"""
+
 CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("adds it.skip", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "it.skip('subs'")}, "test: x", True),
     ("adds .only", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "it.only('subs'")}, "test: x", True),
@@ -178,6 +218,100 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("src/ test module below a multi-line attribute", {"src/a.rs": RS_SRC.replace("#[allow(clippy::unwrap_used)]", RS_LONG_ATTR)}, {"src/a.rs": RS_SRC.replace("#[allow(clippy::unwrap_used)]", RS_LONG_ATTR).replace("epsilon = 1e-9", "epsilon = 1e-1")}, "test: x", True),
     ("orb below a test module that ends in a comment", {"src/a.rs": RS_SRC.replace("}\n\nfn after", "} // mod tests\n\nfn after")}, {"src/a.rs": RS_SRC.replace("}\n\nfn after", "} // mod tests\n\nfn after").replace("orb: 6.0", "orb: 7.0")}, "feat: x", False),
     ("cfg(test) on a fn doesn't open a module", {"src/a.rs": "#[cfg(test)]\nfn h() {}\nmod m {\n    fn f() { g(Aspect { orb: 8.0 }); }\n}\n"}, {"src/a.rs": "#[cfg(test)]\nfn h() {}\nmod m {\n    fn f() { g(Aspect { orb: 9.0 }); }\n}\n"}, "feat: x", False),
+    # decimal places: larger is stricter (#64)
+    *[
+        (f"decimal places: {name}", {path: f"{old}\n"}, {path: f"{new}\n"}, "test: x", refused)
+        for name, path, old, new, refused in [
+            ("toBeCloseTo loosened", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 9);", "expect(x).toBeCloseTo(1.5, 0);", True),
+            ("toBeCloseTo tightened", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 2);", "expect(x).toBeCloseTo(1.5, 6);", False),
+            ("toBeCloseTo precision dropped (the default is 2)", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 9);", "expect(x).toBeCloseTo(1.5);", True),
+            ("toBeCloseTo precision added", "src/a.test.ts", "expect(x).toBeCloseTo(1.5);", "expect(x).toBeCloseTo(1.5, 6);", False),
+            ("toBeCloseTo precision added below the default", "src/a.test.ts", "expect(x).toBeCloseTo(1.5);", "expect(x).toBeCloseTo(1.5, 1);", True),
+            ("toBeCloseTo expected value lowered", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 9);", "expect(x).toBeCloseTo(1.4, 9);", True),
+            ("toBeCloseTo expected value changed while tightening", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 6);", "expect(x).toBeCloseTo(1.4, 9);", True),
+            ("toBeCloseTo with commas inside its arguments", "src/a.test.ts", "expect(f(1, 2)).toBeCloseTo(g('a,)', [3, 4]), 9);", "expect(f(1, 2)).toBeCloseTo(g('a,)', [3, 4]), 3);", True),
+            ("two toBeCloseTo on a line, the second loosened", "src/a.test.ts", "expect(x).toBeCloseTo(1, 9); expect(y).toBeCloseTo(2, 9);", "expect(x).toBeCloseTo(1, 9); expect(y).toBeCloseTo(2, 3);", True),
+            ("toBeCloseTo number replaced by a name", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 9);", "expect(x).toBeCloseTo(1.5, LOOSE);", True),
+            ("toBeCloseTo reworded only", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 9);", "expect(sun.lon).toBeCloseTo(1.5, 9); // degrees", False),
+            ("expect.closeTo loosened", "src/a.test.ts", "expect(p).toEqual({ x: expect.closeTo(1.5, 9) });", "expect(p).toEqual({ x: expect.closeTo(1.5, 1) });", True),
+            ("PRECISION lowered", "src/a.test.ts", "const PRECISION = 6;", "const PRECISION = 2;", True),
+            ("PRECISION raised", "src/a.test.ts", "const PRECISION = 2;", "const PRECISION = 6;", False),
+            ("PRECISION as a tolerance, widened", "tests/t.rs", "const PRECISION: f64 = 1e-9;", "const PRECISION: f64 = 1e-3;", True),
+            ("PRECISION as a tolerance, tightened", "tests/t.rs", "const PRECISION: f64 = 1e-3;", "const PRECISION: f64 = 1e-9;", False),
+            ("places= lowered", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, places=9)", "        self.assertAlmostEqual(x, 1.5, places=2)", True),
+            ("places= raised", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, places=2)", "        self.assertAlmostEqual(x, 1.5, places=9)", False),
+            ("positional places lowered", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, 9)", "        self.assertAlmostEqual(x, 1.5, 2)", True),
+            ("places= raised above the default of 7", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5)", "        self.assertAlmostEqual(x, 1.5, places=9)", False),
+            ("places= swapped for a delta", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, places=9)", "        self.assertAlmostEqual(x, 1.5, delta=0.5)", True),
+            ("delta= tightened", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, delta=0.5)", "        self.assertAlmostEqual(x, 1.5, delta=0.1)", False),
+            (".not.toBeCloseTo loosened (more places)", "src/a.test.ts", "expect(x).not.toBeCloseTo(1.5, 2);", "expect(x).not.toBeCloseTo(1.5, 9);", True),
+            (".not.toBeCloseTo tightened (fewer places)", "src/a.test.ts", "expect(x).not.toBeCloseTo(1.5, 9);", "expect(x).not.toBeCloseTo(1.5, 2);", False),
+            ("a # inside a string isn't a comment", "src/a.test.ts", "expect(x, `row #${i}, #2 of a`).toBeCloseTo(1.5, 9);", "expect(x, `row #${i}, #2 of a`).toBeCloseTo(1.5, 0);", True),
+            ("Python's // isn't a comment", "tests/test_a.py", "        self.assertAlmostEqual(n // 2, x, places=9)", "        self.assertAlmostEqual(n // 2, x, places=0)", True),
+            ("PRECISION with a unit is a tolerance, widened", "src/a.test.ts", "const PRECISION_ARCSEC = 1;", "const PRECISION_ARCSEC = 60;", True),
+            ("precisionDeg is a tolerance, tightened", "src/a.test.ts", "const precisionDeg = 1;", "const precisionDeg = 0.5;", False),
+            ("delta= widened", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, delta=0.1)", "        self.assertAlmostEqual(x, 1.5, delta=0.5)", True),
+        ]
+    ],
+    # tests that stop running (#64)
+    *[
+        (f"adds {new}", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace(old, new)}, "test: x", refused)
+        for old, new, refused in [
+            ("it('subs'", "it.skip.each([1])('subs'", True),
+            ("it('subs'", "it.skip.each`a`('subs'", True),
+            ("describe('a'", "describe.only.each([1])('a'", True),
+            ("it('subs'", "it.fails('subs'", True),
+            ("it('subs'", "xit.each([1])('subs'", True),
+            ("it('subs'", "it.each([1])('subs'", False),
+            ("it('subs'", "it.concurrent('subs'", False),
+            ("expect(add(1, 2))", "expect(fit.residual(3))", False),
+            ("expect(add(1, 2))", "expect(caller.todo.create({ a: 1 }))", False),
+            ("expect(add(1, 2))", "expect(opts.only.includes('x'))", False),
+        ]
+    ],
+    ("deletes an it.each`...` table", {"src/a.test.ts": TS_BASE + TS_TABLE}, {"src/a.test.ts": TS_BASE}, "test: x", True),
+    ("adds an it.each`...` table", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE + TS_TABLE}, "test: x", False),
+    *[
+        (f"vitest config: {name}", {"vitest.config.ts": VITEST}, {"vitest.config.ts": VITEST.replace(old, new)}, "chore: x", refused)
+        for name, old, new, refused in [
+            ("include narrowed", "'tests/**/*.test.ts'", "'tests/fast/**/*.test.ts'", True),
+            ("include entry removed", "      'tests/**/*.test.ts',\n", "", True),
+            ("include entry added", "      'tests/**/*.test.ts',\n", "      'tests/**/*.test.ts',\n      'e2e/**/*.test.ts',\n", False),
+            ("include put on one line", "[\n      'src/**/*.{test,spec}.ts',\n      'tests/**/*.test.ts',\n    ]", "['src/**/*.{test,spec}.ts', 'tests/**/*.test.ts']", False),
+            ("include glob widened with braces", "'tests/**/*.test.ts'", "'tests/**/*.test.{ts,tsx}'", False),
+            ("include glob narrowed inside braces", "*.{test,spec}.ts", "*.{test}.ts", True),
+            ("comments added to include", "      'src/**/*.{test,spec}.ts',\n", "      // unit tests, next to the code\n      'src/**/*.{test,spec}.ts', // unit\n", False),
+            ("threshold lowered behind a stricter one for a folder", "{ statements: 97, lines: 98 }", "{ 'src/core/**': { lines: 100 }, statements: 97, lines: 50 }", True),
+            ("threshold added for a folder", "{ statements: 97, lines: 98 }", "{ 'src/ui/**': { lines: 60 }, statements: 97, lines: 98 }", False),
+            ("threshold raised", "lines: 98", "lines: 99", False),
+            ("a version number after a threshold key", "globals: true,", "globals: true, // lines: 1.2.3", False),
+            ("coverage include changed", "include: ['src/**']", "include: ['src/core/**']", False),
+            ("thresholds deleted", "      thresholds: { statements: 97, lines: 98 },\n", "", True),
+            ("one threshold deleted", "statements: 97, ", "", True),
+            ("thresholds reformatted", "{ statements: 97, lines: 98 }", "{\n        statements: 97,\n        lines: 98,\n      }", False),
+            ("unrelated setting", "globals: true", "globals: false", False),
+        ]
+    ],
+    ("vitest include added to a config without one", {"vitest.config.ts": "export default {\n  test: {},\n};\n"}, {"vitest.config.ts": "export default {\n  test: { include: ['src/fast/**'] },\n};\n"}, "chore: x", True),
+    ("vitest config deleted", {"vitest.config.ts": VITEST}, {"vitest.config.ts": None}, "chore: x", True),
+    ("vitest config replaced by a weaker vite config", {"vitest.config.ts": VITEST}, {"vitest.config.ts": None, "vite.config.ts": "export default { test: { include: ['src/a.test.ts'], coverage: { thresholds: { lines: 10 } } } };\n"}, "chore: x", True),
+    ("vitest settings moved into an existing vite config", {"vitest.config.ts": VITEST, "vite.config.ts": "export default {};\n"}, {"vitest.config.ts": None, "vite.config.ts": "// moved\n" + VITEST}, "chore: x", False),
+    ("playwright project added", {"playwright.config.ts": PLAYWRIGHT}, {"playwright.config.ts": PLAYWRIGHT.replace("  projects: [\n", "  projects: [\n    { name: 'setup', testMatch: /.*\\.setup\\.ts/ },\n")}, "chore: x", False),
+    ("playwright project narrowed", {"playwright.config.ts": PLAYWRIGHT}, {"playwright.config.ts": PLAYWRIGHT.replace("name: 'web'", "name: 'web', testMatch: /fast/")}, "chore: x", True),
+    ("a bracket inside a testMatch regex", {"playwright.config.ts": "export default {\n  testMatch: [/[^[]+\\.spec\\.ts/],\n" + "  a: { b: 1, c: 2 },\n" * 14 + "};\n"}, {"playwright.config.ts": "export default {\n  retries: 2,\n  testMatch: [/[^[]+\\.spec\\.ts/],\n" + "  a: { b: 1, c: 2 },\n" * 14 + "};\n"}, "chore: x", False),
+    ("vitest include in a new config", {"a.txt": "a\n"}, {"vitest.config.ts": VITEST}, "chore: x", False),
+    ("thresholds moved to another config", {"vite.config.ts": VITEST}, {"vite.config.ts": VITEST.replace("      thresholds: { statements: 97, lines: 98 },\n", ""), "vitest.config.ts": "export default { test: { coverage: {\n  thresholds: { statements: 97, lines: 98 },\n} } };\n"}, "chore: x", False),
+    ("--fail-under deleted", {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/ci.yml": "      - run: cargo tarpaulin\n"}, "ci: x", True),
+    ("--fail-under moved to plinth/coverage-floor", {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/ci.yml": "      - run: cargo llvm-cov --fail-under-lines $(cat plinth/coverage-floor)\n", "plinth/coverage-floor": "98\n"}, "ci: x", False),
+    ("--fail-under lowered while moved to plinth/coverage-floor", {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/ci.yml": "      - run: cargo llvm-cov --fail-under-lines $(cat plinth/coverage-floor)\n", "plinth/coverage-floor": "50\n"}, "ci: x", True),
+    ("--fail-under lowered while moved to a justfile", {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/ci.yml": "      - run: just cov\n", "justfile": "cov:\n    cargo tarpaulin --fail-under 10\n"}, "ci: x", True),
+    ("workflow with --fail-under deleted", {".github/workflows/cov.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/cov.yml": None}, "ci: x", True),
+    ("plinth/coverage-floor deleted", {"plinth/coverage-floor": "90\n"}, {"plinth/coverage-floor": None}, "chore: x", True),
+    ("cucumber.json tags filter added", {"cucumber.json": '{\n  "default": {\n    "format": ["progress"]\n  }\n}\n'}, {"cucumber.json": '{\n  "default": {\n    "tags": "@smoke",\n    "format": ["progress"]\n  }\n}\n'}, "chore: x", True),
+    ("cucumber.json tags line only gains a comma", {"cucumber.json": '{\n  "default": {\n    "tags": "not @wip"\n  }\n}\n'}, {"cucumber.json": '{\n  "default": {\n    "tags": "not @wip",\n    "strict": true\n  }\n}\n'}, "chore: x", False),
+    ("cucumber.json tags narrowed", {"cucumber.json": '{ "default": { "tags": "not @wip" } }\n'}, {"cucumber.json": '{ "default": { "tags": "@smoke" } }\n'}, "chore: x", True),
+    ("cucumber.json setting beside tags on one line", {"cucumber.json": '{ "default": { "tags": "not @wip" } }\n'}, {"cucumber.json": '{ "default": { "tags": "not @wip", "strict": true } }\n'}, "chore: x", False),
+    ("cucumber.json format changed", {"cucumber.json": '{\n  "default": {\n    "format": ["progress"]\n  }\n}\n'}, {"cucumber.json": '{\n  "default": {\n    "format": ["html"]\n  }\n}\n'}, "chore: x", False),
     # allowed
     ("trailer explains it", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "it.skip('subs'")}, "test: x\n\nTest-Change: flaky upstream, tracked in #12\n", False),
     ("inline legacy marker", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "// tdd-guard: allow-skip (tracked in #3)\n  it.skip('subs'").replace("it.skip('subs', () => { expect(sub(3, 1)).toBe(2); });", "it.skip('subs', () => { expect(sub(3, 1)).toBe(2); }); // tdd-guard: allow-skip")}, "test: x", False),
@@ -234,13 +368,112 @@ DOD_CASES: list[tuple[str, str, bool]] = [
 ]
 
 
+# (name, branch checked out, `git push` arguments, refused). The remote has main
+# and develop, one commit behind the local branches, and `old`; it has no master
+# or feat/x. There is a local tag v1.
+PUSH_CASES: list[tuple[str, str, list[str], bool]] = [
+    ("feature branch", "feat/x", ["origin", "feat/x"], False),
+    ("HEAD", "feat/x", ["-u", "origin", "HEAD"], False),
+    ("names that only contain main or develop", "feat/x", ["origin", "HEAD:feat/main", "HEAD:main-menu", "HEAD:fix/develop"], False),
+    ("a tag named main", "feat/x", ["origin", "HEAD:refs/tags/main"], False),
+    ("HEAD:main (#63)", "feat/x", ["origin", "HEAD:main"], True),
+    ("full ref", "feat/x", ["origin", "HEAD:refs/heads/develop"], True),
+    ("forced", "feat/x", ["origin", "+feat/x:main"], True),
+    ("another local branch", "feat/x", ["origin", "main"], True),
+    ("protected ref after an allowed one", "feat/x", ["origin", "feat/x", "HEAD:main"], True),
+    ("--all", "feat/x", ["origin", "--all"], True),
+    ("deleting develop", "feat/x", ["origin", "--delete", "develop"], True),
+    ("detached HEAD", "--detach", ["origin", "HEAD:main"], True),
+    ("from main", "main", ["origin", "main"], True),
+    ("from develop", "develop", ["origin", "develop"], True),
+    ("from main to a feature branch", "main", ["origin", "main:feat/y"], True),
+    ("a tag, from main", "main", ["origin", "v1"], False),
+    ("deleting an unprotected branch, from main", "main", ["origin", "--delete", "old"], False),
+    ("deleting develop, from main", "main", ["origin", "--delete", "develop"], True),
+    # A new project's first push: the branch isn't on the remote yet.
+    ("creating a protected branch from itself", "master", ["-u", "origin", "master"], False),
+    ("creating a protected branch from a feature branch", "feat/x", ["origin", "HEAD:master"], False),
+    ("creating a protected branch with its tags", "master", ["origin", "master", "--tags"], False),
+    ("creating one, updating another", "master", ["origin", "master", "main"], True),
+]
+
+
+# Pushes go through lefthook with the shipped lefthook.yml: it skips a pre-push
+# command when the checked-out branch has nothing left to push, so each case
+# also runs with that branch already on the remote.
+PUSH_RUNS = [(case, pushed) for case in PUSH_CASES for pushed in (False, True) if not pushed or case[1] == "feat/x"]
+# From a main that is level with the remote.
+PUSH_RUNS += [
+    (("nothing to push", "main", ["origin", "main"], False), True),
+    (("a tag", "main", ["origin", "v1"], False), True),
+    (("--tags", "main", ["origin", "--tags"], False), True),
+    (("deleting an unprotected branch", "main", ["origin", "--delete", "old"], False), True),
+    (("deleting develop", "main", ["origin", "--delete", "develop"], True), True),
+    (("another branch's commits to develop", "main", ["origin", "feat/x:develop"], True), True),
+    (("main to a feature branch", "main", ["origin", "main:feat/y"], True), True),
+]
+
+
+def check_push(run: tuple[tuple[str, str, list[str], bool], bool]) -> str | None:
+    (name, branch, args, refused), pushed = run
+    files = {p.relative_to(ROOT / "templates" / "github").as_posix(): p for p in PUSH.parent.iterdir() if p.is_file()}
+    d = repo({
+        "a.txt": "a\n",
+        "lefthook.yml": (ROOT / "templates" / "lefthook.yml").read_text(encoding="utf-8"),
+        **{f".github/{rel}": p.read_text(encoding="utf-8") for rel, p in files.items()},
+    })
+    for hook in (d / ".github" / "hooks").iterdir():
+        hook.chmod(0o755)
+    sh(d, "git", "add", "-A")
+    sh(d, "git", "commit", "-q", "--amend", "--no-edit", "--no-verify")  # the modes, off Windows
+    remote = d / ".git" / "remote.git"
+    sh(d, "git", "init", "-q", "--bare", "-b", "trunk", str(remote))
+    sh(d, "git", "remote", "add", "origin", str(remote))
+    sh(d, "git", "push", "-q", "origin", "main", "main:develop", "main:old", "--no-verify")
+    sh(d, "git", "tag", "v1")
+    stage(d, {"a.txt": "b\n"})
+    sh(d, "git", "commit", "-qm", "feat: b", "--no-verify")
+    for b in ("develop", "master", "feat/x"):
+        sh(d, "git", "branch", b)
+    sh(d, "git", "switch", "-q", branch)
+    if pushed and branch == "main":
+        sh(d, "git", "reset", "-q", "--hard", "origin/main")
+        sh(d, "git", "branch", "-q", "-u", "origin/main")
+    elif pushed:
+        sh(d, "git", "push", "-q", "-u", "origin", "feat/x", "--no-verify")
+    sh(d, LEFTHOOK, "install")
+    p = subprocess.run(["git", "push", *args], cwd=d, capture_output=True, text=True, encoding="utf-8")
+    out = p.stdout + p.stderr
+    # A push that fails for another reason is a failure either way.
+    if (p.returncode != 0) != refused or ("Refusing push" in out) != refused:
+        state = "already on the remote" if pushed else "not pushed yet"
+        return f"no-push-to-protected: {name} ({state}): expected {'REFUSE' if refused else 'ALLOW'}, rc={p.returncode}: {out.strip()[-300:]}"
+    return None
+
+
+def check_push_wiring() -> list[str]:
+    """This repo's own lefthook.yml needs the settings the push cases test in the template's."""
+    out = []
+    for name in ("lefthook.yml", "templates/lefthook.yml"):
+        block = re.search(r"^    no-push-to-protected:\n((?:      .*\n)+)", (ROOT / name).read_text(encoding="utf-8"), re.M)
+        if not block or not all(x in block[1] for x in ("use_stdin: true", "files: git ls-files lefthook.yml", "{files}")):
+            out.append(f"{name}: no-push-to-protected needs `use_stdin: true`, and `files:` with `{{files}}` in `run`")
+    if (ROOT / ".github/hooks/no-push-to-protected.sh").read_bytes() != PUSH.read_bytes():
+        out.append(".github/hooks/no-push-to-protected.sh differs from the template")
+    return out
+
+
 def check_tamper(case: tuple[str, dict, dict, str, bool]) -> str | None:
     name, base, change, msg, refused = case
     d = repo(base)
     stage(d, change)
-    rc = tamper(d, msg)
-    if (rc == 1) != refused:
+    want = int(refused)
+    if (rc := tamper(d, msg)) != want:
         return f"test-tamper: {name}: expected {'REFUSE' if refused else 'ALLOW'}, rc={rc}"
+    # CI's mode reads the same change from history.
+    sh(d, "git", "commit", "-qm", msg, "--no-verify")
+    if (rc := run_tamper(d, "--range", "HEAD~1...HEAD")) != want:
+        return f"test-tamper --range: {name}: expected {'REFUSE' if refused else 'ALLOW'}, rc={rc}"
     return None
 
 
@@ -261,9 +494,9 @@ def check_dod(case: tuple[str, str, bool]) -> str | None:
 
 
 # Each case has its own repo and spends its time in git, so they run side by side.
-with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
-    results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES), *map(check_modules, MODULE_CASES)]
-failures: list[str] = [r for r in results if r]
+with ThreadPoolExecutor(max_workers=4) as pool:
+    results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES), *pool.map(check_push, PUSH_RUNS), *map(check_modules, MODULE_CASES)]
+failures: list[str] = [r for r in results if r] + check_push_wiring()
 
 # --all audits the whole file, including the old box.
 d = repo({"plinth/specs/a.nlspec.md": DOD_BASE})
@@ -283,7 +516,7 @@ subprocess.run(["git", "merge", "--no-commit", "--no-ff", "main"], cwd=d, captur
 if tamper(d, "Merge branch 'main' into feat") != 0:
     failures.append("test-tamper: merging main into a branch: expected ALLOW")
 
-total = len(CASES) + len(DOD_CASES) + len(MODULE_CASES) + 2
+total = len(CASES) + len(DOD_CASES) + len(MODULE_CASES) + len(PUSH_RUNS) + 3 + 2
 if failures:
     print("\n".join(failures))
     print(f"FAIL: {len(failures)} of {total}")

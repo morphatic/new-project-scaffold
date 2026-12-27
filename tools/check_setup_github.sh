@@ -8,6 +8,9 @@
 #
 #   bash tools/check_setup_github.sh
 #   KEEP=1 bash tools/check_setup_github.sh   # keep the scenario folders, to debug
+# No background file watcher (a global core.fsmonitor=true) in the test repos:
+# each one outlives its repo and holds about 46 MB.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap '[[ -n "${KEEP:-}" ]] && echo "kept $WORK" || rm -rf "$WORK"' EXIT
