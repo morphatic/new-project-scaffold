@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """
 check_lefthook_gates.py — regression checks for the scaffold's git-level gates:
-templates/github/hooks/test-tamper.py, dod-evidence.py and
-no-push-to-protected.sh.
+templates/github/hooks/test-tamper.py, dod-evidence.py, and the pre-push hooks
+no-push-to-protected.sh, docs-only-push.sh and run-tests.sh.
 
 Builds throwaway git repos, stages a change or pushes to a local remote, and
 asserts whether each check refuses it. Run after changing any of them:
 
-    python3 tools/check_lefthook_gates.py
+    python3 tools/check_lefthook_gates.py            # everything
+    python3 tools/check_lefthook_gates.py commit     # one half: test-tamper and dod-evidence
+    python3 tools/check_lefthook_gates.py push       # the other: pre-push hooks and lefthook.yml
+
+The halves share nothing, so they can run at the same time.
 """
-# cspell:ignore goldens untick muls backticked pytestmark vitest vite addopts naddopts regen AYANAMSHA ephe sepl testpaths ntestpaths ARCSEC justfile
+# cspell:ignore goldens untick muls backticked pytestmark vitest vite addopts naddopts regen AYANAMSHA ephe sepl testpaths ntestpaths ARCSEC justfile unpushed
 from __future__ import annotations
 
 import importlib.util
@@ -32,7 +36,11 @@ LEFTHOOK = shutil.which("lefthook") or sys.exit("lefthook not found: pnpm add -g
 # A global core.fsmonitor=true starts a background watcher (about 46 MB) in every
 # repo git touches, and it outlives the repo. Hundreds of test repos ran this
 # machine out of memory, so it's off for everything started from here.
-os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.fsmonitor", GIT_CONFIG_VALUE_0="false")
+# The identity is set here too, which saves two git calls per repo.
+_config = {"core.fsmonitor": "false", "user.email": "t@t", "user.name": "t"}
+os.environ["GIT_CONFIG_COUNT"] = str(len(_config))
+for _i, (_key, _value) in enumerate(_config.items()):
+    os.environ.update({f"GIT_CONFIG_KEY_{_i}": _key, f"GIT_CONFIG_VALUE_{_i}": _value})
 WORK = tempfile.TemporaryDirectory(prefix="gates-", ignore_cleanup_errors=True)  # removed on exit
 
 sys.dont_write_bytecode = True  # new-project copies templates/github whole, __pycache__ included
@@ -48,8 +56,6 @@ def sh(cwd: Path, *args: str) -> None:
 def repo(files: dict[str, str]) -> Path:
     d = Path(tempfile.mkdtemp(dir=WORK.name))
     sh(d, "git", "init", "-q", "-b", "main")
-    sh(d, "git", "config", "user.email", "t@t")
-    sh(d, "git", "config", "user.name", "t")
     for name, text in files.items():
         p = d / name
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -414,8 +420,8 @@ PUSH_RUNS += [
 ]
 
 
-def check_push(run: tuple[tuple[str, str, list[str], bool], bool]) -> str | None:
-    (name, branch, args, refused), pushed = run
+def push_template() -> Path:
+    """A project with the shipped hooks installed, and main, develop and old on its remote."""
     files = {p.relative_to(ROOT / "templates" / "github").as_posix(): p for p in PUSH.parent.iterdir() if p.is_file()}
     d = repo({
         "a.txt": "a\n",
@@ -428,9 +434,21 @@ def check_push(run: tuple[tuple[str, str, list[str], bool], bool]) -> str | None
     sh(d, "git", "commit", "-q", "--amend", "--no-edit", "--no-verify")  # the modes, off Windows
     remote = d / ".git" / "remote.git"
     sh(d, "git", "init", "-q", "--bare", "-b", "trunk", str(remote))
-    sh(d, "git", "remote", "add", "origin", str(remote))
+    sh(d, "git", "remote", "add", "origin", "./.git/remote.git")  # relative, so a copy has its own
     sh(d, "git", "push", "-q", "origin", "main", "main:develop", "main:old", "--no-verify")
     sh(d, "git", "tag", "v1")
+    sh(d, LEFTHOOK, "install")
+    return d
+
+
+def push_repo() -> Path:
+    """A copy of push_template(): building it takes a dozen processes."""
+    return Path(shutil.copytree(PUSH_TEMPLATE, Path(tempfile.mkdtemp(dir=WORK.name)) / "r"))
+
+
+def check_push(run: tuple[tuple[str, str, list[str], bool], bool]) -> str | None:
+    (name, branch, args, refused), pushed = run
+    d = push_repo()
     stage(d, {"a.txt": "b\n"})
     sh(d, "git", "commit", "-qm", "feat: b", "--no-verify")
     for b in ("develop", "master", "feat/x"):
@@ -441,7 +459,6 @@ def check_push(run: tuple[tuple[str, str, list[str], bool], bool]) -> str | None
         sh(d, "git", "branch", "-q", "-u", "origin/main")
     elif pushed:
         sh(d, "git", "push", "-q", "-u", "origin", "feat/x", "--no-verify")
-    sh(d, LEFTHOOK, "install")
     p = subprocess.run(["git", "push", *args], cwd=d, capture_output=True, text=True, encoding="utf-8")
     out = p.stdout + p.stderr
     # A push that fails for another reason is a failure either way.
@@ -451,13 +468,102 @@ def check_push(run: tuple[tuple[str, str, list[str], bool], bool]) -> str | None
     return None
 
 
+# (name, checked-out branch, is it on the remote?, push arguments, do the tests run?, refused by)
+# feat/x has two code commits (tag `older` on the first, `tip` on the second),
+# feat/y another code commit, and docs a Markdown one.
+CANT_TEST, DOCS_ONLY = "can't test this push", "this push changes only docs"
+SUITE_CASES: list[tuple[str, str, bool, list[str], bool, str | None]] = [
+    ("the checked-out branch", "feat/x", False, ["origin", "feat/x"], True, None),
+    ("under another name", "feat/x", False, ["origin", "HEAD:feat/z"], True, None),
+    ("detached HEAD", "--detach", False, ["origin", "HEAD:refs/heads/feat/z"], True, None),
+    ("another branch (#70)", "feat/x", True, ["origin", "feat/y"], False, CANT_TEST),
+    ("another branch, from an unpushed one", "feat/x", False, ["origin", "feat/y"], False, CANT_TEST),
+    ("another branch, from main", "main", True, ["origin", "feat/y"], False, CANT_TEST),
+    ("two branches", "feat/x", False, ["origin", "feat/x", "feat/y"], False, CANT_TEST),
+    ("nothing to push", "feat/x", True, ["origin", "feat/x"], False, None),
+    ("pushed commits under another name", "feat/x", True, ["origin", "feat/x:feat/z"], False, None),
+    ("deleting a branch", "feat/x", True, ["origin", "--delete", "old"], False, None),
+    ("deleting a branch, from an unpushed one", "feat/x", False, ["origin", "--delete", "old"], False, None),
+    ("a tag on a pushed commit", "feat/x", False, ["origin", "v1"], False, None),
+    ("a tag on the checked-out commit", "feat/x", False, ["origin", "tip"], True, None),
+    ("a branch and an older tag on it", "feat/x", False, ["origin", "feat/x", "older"], True, None),
+    ("an older tag, without its branch", "feat/x", False, ["origin", "older"], False, CANT_TEST),
+    ("docs only", "docs", False, ["origin", "docs"], True, DOCS_ONLY),
+    ("docs only, not checked out", "feat/x", True, ["origin", "docs"], False, DOCS_ONLY),
+    ("a tag on a docs commit", "docs", False, ["origin", "docs-tag"], True, None),
+]
+
+
+def check_suite(case: tuple[str, str, bool, list[str], bool, str | None]) -> str | None:
+    name, branch, pushed, args, runs, refusal = case
+    d = push_repo()
+    commits = (("feat/x", "a.txt", "1\n", "older"), ("feat/x", "a.txt", "2\n", "tip"), ("feat/y", "y.txt", "y\n", "y"), ("docs", "x.md", "x\n", "docs-tag"))
+    for b, file, text, tag in commits:
+        sh(d, "git", "switch", "-q", *([b] if tag == "tip" else ["-c", b, "main"]))
+        stage(d, {file: text})
+        sh(d, "git", "commit", "-qm", f"feat: {tag}", "--no-verify")
+        sh(d, "git", "tag", tag)
+    sh(d, "git", "switch", "-q", *(["--detach", "feat/x"] if branch == "--detach" else [branch]))
+    if pushed:
+        sh(d, "git", "push", "-q", "-u", "origin", branch, "--no-verify")
+    # Not committed: the suite is whatever is on disk.
+    (d / ".github" / "test-command").write_text("echo SUITE-RAN\n", encoding="utf-8", newline="\n")
+
+    def push() -> tuple[int, str]:
+        p = subprocess.run(["git", "push", *args], cwd=d, capture_output=True, text=True, encoding="utf-8")
+        return p.returncode, p.stdout + p.stderr
+
+    if runs and not refusal:  # a failing suite must stop the same push
+        ok = (d / ".github" / "test-command").read_bytes()
+        (d / ".github" / "test-command").write_text("false\n", encoding="utf-8", newline="\n")
+        if push()[0] == 0:
+            return f"run-tests: {name}: a failing suite didn't stop the push"
+        (d / ".github" / "test-command").write_bytes(ok)
+    rc, out = push()
+    refusals = [r for r in (CANT_TEST, DOCS_ONLY) if r in out]
+    if (rc != 0) != bool(refusal) or ("SUITE-RAN" in out) != runs or (refusal not in refusals if refusal else refusals):
+        return f"pre-push: {name}: expected runs={runs}, refusal={refusal}; rc={rc}: {out.strip()[-400:]}"
+    return None
+
+
+def check_old_wiring() -> str | None:
+    """A lefthook.yml from before 3.0.2 passes no argument: the suite just runs."""
+    d = push_repo()
+    (d / ".github" / "test-command").write_text("echo SUITE-RAN\n", encoding="utf-8", newline="\n")
+    p = subprocess.run(["git", "-c", "alias.t=!.github/hooks/run-tests.sh", "t"], cwd=d, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return None if p.returncode == 0 and "SUITE-RAN" in p.stdout else f"run-tests without arguments: expected the suite to run: {p.stdout}{p.stderr}"
+
+
+def check_missing_lefthook() -> str | None:
+    """A hook that can't find lefthook must fail, not skip the checks."""
+    d = push_repo()
+    stage(d, {"a.txt": "c\n"})
+    # Only git and its shell on PATH. The hook also tries the path of the
+    # lefthook that installed it, so blank that out.
+    hook = d / ".git" / "hooks" / "pre-commit"
+    text = hook.read_text(encoding="utf-8")
+    hook.write_text(re.sub(r"""[^\s"']*lefthook\.exe|/[^\s"']*/lefthook(?=["'\s])""", "/nonexistent/lefthook", text), encoding="utf-8", newline="\n")
+    env = {k: v for k, v in os.environ.items() if k != "LEFTHOOK_BIN"}
+    git = shutil.which("git") or "git"
+    env["PATH"] = os.pathsep.join([str(Path(git).parent), str(Path(shutil.which("sh") or "/bin/sh").parent)])
+    p = subprocess.run([git, "commit", "-m", "feat: c"], cwd=d, capture_output=True, text=True, encoding="utf-8", env=env)
+    out = p.stdout + p.stderr
+    return None if p.returncode != 0 and "Can't find lefthook in PATH" in out else f"missing lefthook: expected the commit to fail: rc={p.returncode}: {out.strip()[-300:]}"
+
+
 def check_push_wiring() -> list[str]:
-    """This repo's own lefthook.yml needs the settings the push cases test in the template's."""
+    """Every pre-push command, here and in the template, needs the settings the push cases test."""
     out = []
     for name in ("lefthook.yml", "templates/lefthook.yml"):
-        block = re.search(r"^    no-push-to-protected:\n((?:      .*\n)+)", (ROOT / name).read_text(encoding="utf-8"), re.M)
-        if not block or not all(x in block[1] for x in ("use_stdin: true", "files: git ls-files lefthook.yml", "{files}")):
-            out.append(f"{name}: no-push-to-protected needs `use_stdin: true`, and `files:` with `{{files}}` in `run`")
+        text = (ROOT / name).read_text(encoding="utf-8")
+        if not re.search(r"^assert_lefthook_installed: true$", text, re.M):
+            out.append(f"{name}: needs `assert_lefthook_installed: true`")
+        commands = re.findall(r"^    ([\w-]+):\n((?:      .*\n)+)", text.partition("\npre-push:\n")[2], re.M)
+        if "no-push-to-protected" not in dict(commands):
+            out.append(f"{name}: no no-push-to-protected command")
+        for command, block in commands:
+            if not all(x in block for x in ("use_stdin: true", "files: git ls-files lefthook.yml", "{files}")):
+                out.append(f"{name}: {command} needs `use_stdin: true`, and `files:` with `{{files}}` in `run`")
     if (ROOT / ".github/hooks/no-push-to-protected.sh").read_bytes() != PUSH.read_bytes():
         out.append(".github/hooks/no-push-to-protected.sh differs from the template")
     return out
@@ -493,30 +599,51 @@ def check_dod(case: tuple[str, str, bool]) -> str | None:
     return None
 
 
-# Each case has its own repo and spends its time in git, so they run side by side.
-with ThreadPoolExecutor(max_workers=4) as pool:
-    results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES), *pool.map(check_push, PUSH_RUNS), *map(check_modules, MODULE_CASES)]
-failures: list[str] = [r for r in results if r] + check_push_wiring()
+parts = sys.argv[1:] or ["commit", "push"]
+if set(parts) - {"commit", "push"}:
+    sys.exit("usage: check_lefthook_gates.py [commit] [push]")
+failures: list[str] = []
+total = 0
 
-# --all audits the whole file, including the old box.
-d = repo({"plinth/specs/a.nlspec.md": DOD_BASE})
-if subprocess.run([sys.executable, str(DOD), "--all", "plinth/specs/a.nlspec.md"], cwd=d, capture_output=True).returncode != 1:
-    failures.append("dod-evidence --all: expected the old evidence-less box to be flagged")
 
-# Merging main into a branch brings in changes main already explained.
-d = repo({"tests/fixtures/f.json": "1\n", "a.txt": "a\n"})
-sh(d, "git", "switch", "-qc", "feat")
-stage(d, {"a.txt": "b\n"})
-sh(d, "git", "commit", "-qm", "feat: a", "--no-verify")
-sh(d, "git", "switch", "-q", "main")
-stage(d, {"tests/fixtures/f.json": "2\n"})
-sh(d, "git", "commit", "-qm", "test: regen", "-m", "Test-Change: regenerated", "--no-verify")
-sh(d, "git", "switch", "-q", "feat")
-subprocess.run(["git", "merge", "--no-commit", "--no-ff", "main"], cwd=d, capture_output=True)
-if tamper(d, "Merge branch 'main' into feat") != 0:
-    failures.append("test-tamper: merging main into a branch: expected ALLOW")
+def run_all(jobs: list[tuple]) -> None:
+    """Each case has its own repo and spends its time in git, so they run side by side."""
+    global total
+    workers = max(4, min(10, (os.cpu_count() or 4) // 2))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        failures.extend(r for r in pool.map(lambda job: job[0](*job[1:]), jobs) if r)
+    total += len(jobs)
 
-total = len(CASES) + len(DOD_CASES) + len(MODULE_CASES) + len(PUSH_RUNS) + 3 + 2
+
+def check_dod_all() -> str | None:
+    """--all audits the whole file, including the old box."""
+    d = repo({"plinth/specs/a.nlspec.md": DOD_BASE})
+    rc = subprocess.run([sys.executable, str(DOD), "--all", "plinth/specs/a.nlspec.md"], cwd=d, capture_output=True).returncode
+    return None if rc == 1 else "dod-evidence --all: expected the old evidence-less box to be flagged"
+
+
+def check_tamper_merge() -> str | None:
+    """Merging main into a branch brings in changes main already explained."""
+    d = repo({"tests/fixtures/f.json": "1\n", "a.txt": "a\n"})
+    sh(d, "git", "switch", "-qc", "feat")
+    stage(d, {"a.txt": "b\n"})
+    sh(d, "git", "commit", "-qm", "feat: a", "--no-verify")
+    sh(d, "git", "switch", "-q", "main")
+    stage(d, {"tests/fixtures/f.json": "2\n"})
+    sh(d, "git", "commit", "-qm", "test: regen", "-m", "Test-Change: regenerated", "--no-verify")
+    sh(d, "git", "switch", "-q", "feat")
+    subprocess.run(["git", "merge", "--no-commit", "--no-ff", "main"], cwd=d, capture_output=True)
+    return None if tamper(d, "Merge branch 'main' into feat") == 0 else "test-tamper: merging main into a branch: expected ALLOW"
+
+
+if "commit" in parts:
+    run_all([*((check_tamper, c) for c in CASES), *((check_dod, c) for c in DOD_CASES), *((check_modules, c) for c in MODULE_CASES), (check_dod_all,), (check_tamper_merge,)])
+if "push" in parts:
+    PUSH_TEMPLATE = push_template()
+    run_all([*((check_push, r) for r in PUSH_RUNS), *((check_suite, c) for c in SUITE_CASES), (check_old_wiring,), (check_missing_lefthook,)])
+    failures += check_push_wiring()
+    total += 3
+
 if failures:
     print("\n".join(failures))
     print(f"FAIL: {len(failures)} of {total}")
