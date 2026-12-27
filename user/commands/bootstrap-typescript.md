@@ -311,7 +311,7 @@ python3 ~/dev/new-project-scaffold/tools/pin_actions.py .github/workflows/*.yml
 
 ### 12. Enable dependabot npm updates
 
-Edit `.github/dependabot.yml` — uncomment the `npm` block. In workspace mode, npm ecosystem scans the whole tree and picks up every `package.json`; config unchanged.
+Edit `.github/dependabot.yml` — uncomment the `npm` block. In workspace mode, npm ecosystem scans the whole tree and picks up every `package.json`; config unchanged. Keep its `ignore` entry for TypeScript majors: it is the Dependabot half of the pin in step 5.
 
 ### 13. Scaffold a minimal failing test
 
