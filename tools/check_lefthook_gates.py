@@ -8,7 +8,7 @@ refuses it. Run after changing either script:
 
     python3 tools/check_lefthook_gates.py
 """
-# cspell:ignore goldens untick muls backticked pytestmark vitest vite addopts naddopts regen AYANAMSHA ephe sepl testpaths ntestpaths
+# cspell:ignore goldens untick muls backticked pytestmark vitest vite addopts naddopts regen AYANAMSHA ephe sepl testpaths ntestpaths ARCSEC justfile
 from __future__ import annotations
 
 import importlib.util
@@ -24,6 +24,12 @@ TAMPER = ROOT / "templates" / "github" / "hooks" / "test-tamper.py"
 DOD = ROOT / "templates" / "github" / "hooks" / "dod-evidence.py"
 
 
+# A global core.fsmonitor=true starts a background watcher (about 46 MB) in every
+# repo git touches, and it outlives the repo. Hundreds of test repos ran this
+# machine out of memory, so it's off for everything started from here.
+os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.fsmonitor", GIT_CONFIG_VALUE_0="false")
+WORK = tempfile.TemporaryDirectory(prefix="gates-", ignore_cleanup_errors=True)  # removed on exit
+
 sys.dont_write_bytecode = True  # new-project copies templates/github whole, __pycache__ included
 _spec = importlib.util.spec_from_file_location("test_tamper", TAMPER)
 HOOK = importlib.util.module_from_spec(_spec)
@@ -35,7 +41,7 @@ def sh(cwd: Path, *args: str) -> None:
 
 
 def repo(files: dict[str, str]) -> Path:
-    d = Path(tempfile.mkdtemp(prefix="gates-"))
+    d = Path(tempfile.mkdtemp(dir=WORK.name))
     sh(d, "git", "init", "-q", "-b", "main")
     sh(d, "git", "config", "user.email", "t@t")
     sh(d, "git", "config", "user.name", "t")
@@ -62,9 +68,16 @@ def stage(d: Path, files: dict[str, str | None]) -> None:
 def tamper(d: Path, message: str = "test: change") -> int:
     msg = d / ".git" / "MSG"
     msg.write_text(message, encoding="utf-8")
-    return subprocess.run(
-        [sys.executable, str(TAMPER), str(msg)], cwd=d, capture_output=True, text=True
-    ).returncode
+    return run_tamper(d, str(msg))
+
+
+def run_tamper(d: Path, *args: str) -> int:
+    try:
+        p = subprocess.run([sys.executable, str(TAMPER), *args], cwd=d, capture_output=True, text=True, encoding="utf-8", timeout=30)
+    except subprocess.TimeoutExpired:
+        return 98
+    # A Python crash also exits 1; don't count it as a refusal.
+    return 99 if "Traceback" in p.stderr else p.returncode
 
 
 TS_BASE = "describe('a', () => {\n  it('adds', () => { expect(add(1, 2)).toBe(3); });\n  it('subs', () => { expect(sub(3, 1)).toBe(2); });\n});\n"
@@ -110,6 +123,12 @@ VITEST = """export default defineConfig({
       thresholds: { statements: 97, lines: 98 },
     },
   },
+});
+"""
+PLAYWRIGHT = """export default defineConfig({
+  projects: [
+    { name: 'web' },
+  ],
 });
 """
 
@@ -220,6 +239,12 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
             ("places= raised above the default of 7", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5)", "        self.assertAlmostEqual(x, 1.5, places=9)", False),
             ("places= swapped for a delta", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, places=9)", "        self.assertAlmostEqual(x, 1.5, delta=0.5)", True),
             ("delta= tightened", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, delta=0.5)", "        self.assertAlmostEqual(x, 1.5, delta=0.1)", False),
+            (".not.toBeCloseTo loosened (more places)", "src/a.test.ts", "expect(x).not.toBeCloseTo(1.5, 2);", "expect(x).not.toBeCloseTo(1.5, 9);", True),
+            (".not.toBeCloseTo tightened (fewer places)", "src/a.test.ts", "expect(x).not.toBeCloseTo(1.5, 9);", "expect(x).not.toBeCloseTo(1.5, 2);", False),
+            ("a # inside a string isn't a comment", "src/a.test.ts", "expect(x, `row #${i}, #2 of a`).toBeCloseTo(1.5, 9);", "expect(x, `row #${i}, #2 of a`).toBeCloseTo(1.5, 0);", True),
+            ("Python's // isn't a comment", "tests/test_a.py", "        self.assertAlmostEqual(n // 2, x, places=9)", "        self.assertAlmostEqual(n // 2, x, places=0)", True),
+            ("PRECISION with a unit is a tolerance, widened", "src/a.test.ts", "const PRECISION_ARCSEC = 1;", "const PRECISION_ARCSEC = 60;", True),
+            ("precisionDeg is a tolerance, tightened", "src/a.test.ts", "const precisionDeg = 1;", "const precisionDeg = 0.5;", False),
             ("delta= widened", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, delta=0.1)", "        self.assertAlmostEqual(x, 1.5, delta=0.5)", True),
         ]
     ],
@@ -234,6 +259,9 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
             ("it('subs'", "xit.each([1])('subs'", True),
             ("it('subs'", "it.each([1])('subs'", False),
             ("it('subs'", "it.concurrent('subs'", False),
+            ("expect(add(1, 2))", "expect(fit.residual(3))", False),
+            ("expect(add(1, 2))", "expect(caller.todo.create({ a: 1 }))", False),
+            ("expect(add(1, 2))", "expect(opts.only.includes('x'))", False),
         ]
     ],
     ("deletes an it.each`...` table", {"src/a.test.ts": TS_BASE + TS_TABLE}, {"src/a.test.ts": TS_BASE}, "test: x", True),
@@ -247,6 +275,11 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
             ("include put on one line", "[\n      'src/**/*.{test,spec}.ts',\n      'tests/**/*.test.ts',\n    ]", "['src/**/*.{test,spec}.ts', 'tests/**/*.test.ts']", False),
             ("include glob widened with braces", "'tests/**/*.test.ts'", "'tests/**/*.test.{ts,tsx}'", False),
             ("include glob narrowed inside braces", "*.{test,spec}.ts", "*.{test}.ts", True),
+            ("comments added to include", "      'src/**/*.{test,spec}.ts',\n", "      // unit tests, next to the code\n      'src/**/*.{test,spec}.ts', // unit\n", False),
+            ("threshold lowered behind a stricter one for a folder", "{ statements: 97, lines: 98 }", "{ 'src/core/**': { lines: 100 }, statements: 97, lines: 50 }", True),
+            ("threshold added for a folder", "{ statements: 97, lines: 98 }", "{ 'src/ui/**': { lines: 60 }, statements: 97, lines: 98 }", False),
+            ("threshold raised", "lines: 98", "lines: 99", False),
+            ("a version number after a threshold key", "globals: true,", "globals: true, // lines: 1.2.3", False),
             ("coverage include changed", "include: ['src/**']", "include: ['src/core/**']", False),
             ("thresholds deleted", "      thresholds: { statements: 97, lines: 98 },\n", "", True),
             ("one threshold deleted", "statements: 97, ", "", True),
@@ -255,12 +288,24 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
         ]
     ],
     ("vitest include added to a config without one", {"vitest.config.ts": "export default {\n  test: {},\n};\n"}, {"vitest.config.ts": "export default {\n  test: { include: ['src/fast/**'] },\n};\n"}, "chore: x", True),
+    ("vitest config deleted", {"vitest.config.ts": VITEST}, {"vitest.config.ts": None}, "chore: x", True),
+    ("vitest config replaced by a weaker vite config", {"vitest.config.ts": VITEST}, {"vitest.config.ts": None, "vite.config.ts": "export default { test: { include: ['src/a.test.ts'], coverage: { thresholds: { lines: 10 } } } };\n"}, "chore: x", True),
+    ("vitest settings moved into an existing vite config", {"vitest.config.ts": VITEST, "vite.config.ts": "export default {};\n"}, {"vitest.config.ts": None, "vite.config.ts": "// moved\n" + VITEST}, "chore: x", False),
+    ("playwright project added", {"playwright.config.ts": PLAYWRIGHT}, {"playwright.config.ts": PLAYWRIGHT.replace("  projects: [\n", "  projects: [\n    { name: 'setup', testMatch: /.*\\.setup\\.ts/ },\n")}, "chore: x", False),
+    ("playwright project narrowed", {"playwright.config.ts": PLAYWRIGHT}, {"playwright.config.ts": PLAYWRIGHT.replace("name: 'web'", "name: 'web', testMatch: /fast/")}, "chore: x", True),
+    ("a bracket inside a testMatch regex", {"playwright.config.ts": "export default {\n  testMatch: [/[^[]+\\.spec\\.ts/],\n" + "  a: { b: 1, c: 2 },\n" * 14 + "};\n"}, {"playwright.config.ts": "export default {\n  retries: 2,\n  testMatch: [/[^[]+\\.spec\\.ts/],\n" + "  a: { b: 1, c: 2 },\n" * 14 + "};\n"}, "chore: x", False),
     ("vitest include in a new config", {"a.txt": "a\n"}, {"vitest.config.ts": VITEST}, "chore: x", False),
     ("thresholds moved to another config", {"vite.config.ts": VITEST}, {"vite.config.ts": VITEST.replace("      thresholds: { statements: 97, lines: 98 },\n", ""), "vitest.config.ts": "export default { test: { coverage: {\n  thresholds: { statements: 97, lines: 98 },\n} } };\n"}, "chore: x", False),
     ("--fail-under deleted", {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/ci.yml": "      - run: cargo tarpaulin\n"}, "ci: x", True),
     ("--fail-under moved to plinth/coverage-floor", {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/ci.yml": "      - run: cargo llvm-cov --fail-under-lines $(cat plinth/coverage-floor)\n", "plinth/coverage-floor": "98\n"}, "ci: x", False),
+    ("--fail-under lowered while moved to plinth/coverage-floor", {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/ci.yml": "      - run: cargo llvm-cov --fail-under-lines $(cat plinth/coverage-floor)\n", "plinth/coverage-floor": "50\n"}, "ci: x", True),
+    ("--fail-under lowered while moved to a justfile", {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/ci.yml": "      - run: just cov\n", "justfile": "cov:\n    cargo tarpaulin --fail-under 10\n"}, "ci: x", True),
+    ("workflow with --fail-under deleted", {".github/workflows/cov.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/cov.yml": None}, "ci: x", True),
     ("plinth/coverage-floor deleted", {"plinth/coverage-floor": "90\n"}, {"plinth/coverage-floor": None}, "chore: x", True),
     ("cucumber.json tags filter added", {"cucumber.json": '{\n  "default": {\n    "format": ["progress"]\n  }\n}\n'}, {"cucumber.json": '{\n  "default": {\n    "tags": "@smoke",\n    "format": ["progress"]\n  }\n}\n'}, "chore: x", True),
+    ("cucumber.json tags line only gains a comma", {"cucumber.json": '{\n  "default": {\n    "tags": "not @wip"\n  }\n}\n'}, {"cucumber.json": '{\n  "default": {\n    "tags": "not @wip",\n    "strict": true\n  }\n}\n'}, "chore: x", False),
+    ("cucumber.json tags narrowed", {"cucumber.json": '{ "default": { "tags": "not @wip" } }\n'}, {"cucumber.json": '{ "default": { "tags": "@smoke" } }\n'}, "chore: x", True),
+    ("cucumber.json setting beside tags on one line", {"cucumber.json": '{ "default": { "tags": "not @wip" } }\n'}, {"cucumber.json": '{ "default": { "tags": "not @wip", "strict": true } }\n'}, "chore: x", False),
     ("cucumber.json format changed", {"cucumber.json": '{\n  "default": {\n    "format": ["progress"]\n  }\n}\n'}, {"cucumber.json": '{\n  "default": {\n    "format": ["html"]\n  }\n}\n'}, "chore: x", False),
     # allowed
     ("trailer explains it", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "it.skip('subs'")}, "test: x\n\nTest-Change: flaky upstream, tracked in #12\n", False),
@@ -322,9 +367,13 @@ def check_tamper(case: tuple[str, dict, dict, str, bool]) -> str | None:
     name, base, change, msg, refused = case
     d = repo(base)
     stage(d, change)
-    rc = tamper(d, msg)
-    if (rc == 1) != refused:
+    want = int(refused)
+    if (rc := tamper(d, msg)) != want:
         return f"test-tamper: {name}: expected {'REFUSE' if refused else 'ALLOW'}, rc={rc}"
+    # CI's mode reads the same change from history.
+    sh(d, "git", "commit", "-qm", msg, "--no-verify")
+    if (rc := run_tamper(d, "--range", "HEAD~1...HEAD")) != want:
+        return f"test-tamper --range: {name}: expected {'REFUSE' if refused else 'ALLOW'}, rc={rc}"
     return None
 
 
@@ -345,7 +394,7 @@ def check_dod(case: tuple[str, str, bool]) -> str | None:
 
 
 # Each case has its own repo and spends its time in git, so they run side by side.
-with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+with ThreadPoolExecutor(max_workers=4) as pool:
     results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES), *map(check_modules, MODULE_CASES)]
 failures: list[str] = [r for r in results if r]
 
