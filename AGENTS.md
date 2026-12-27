@@ -23,7 +23,7 @@ Branching model: trunk-based (`main` only).
 - **Never commit or push directly to `main`.** lefthook hooks block both. Use `feat/<slug>`, `fix/<slug>`, `chore/`, `docs/`, etc., and open a PR with `gh pr create --base main --fill`.
 - **Conventional Commits**, enforced by the commit-msg hook. See `.gitmessage`.
 - **Wait for CI to pass before merging.** `gh pr checks --watch <num>`. Never use `--admin` to bypass.
-- After the repo has a GitHub remote, `bash .github/setup-github.sh --trunk-only` applies branch protection and squash-only merges.
+- `main` is protected on GitHub: PRs only, `CI (required check)` green and up to date, squash merges only, admins included. They were applied by hand. Don't run `templates/github/setup-github.sh` on this repo: from there it looks for workflows in `templates/`, finds none unpinned, and turns on SHA-pin enforcement, which stops this repo's CI.
 
 ## Testing discipline
 
@@ -31,9 +31,9 @@ There is no test suite here (bash script + markdown/YAML templates). The equival
 
 - After changing the `new-project` script or templates, **smoke-test a real scaffold run** in a temp directory (`mkdir /tmp/scaffold-test && cd /tmp/scaffold-test && ~/dev/new-project-scaffold/new-project --desc test --without-staging`) and inspect the output before declaring done.
 - After changing anything in `user/hooks/`, re-run the relevant harness: `python3 tools/check_merge_guard.py` for merge-guard, `python3 tools/check_tdd_guard.py` for tdd-guard. After changing `user/settings.json`, `user/mcp-servers.json` or `tools/install_user_env.py`, run `bash install.sh --dry-run` and test the settings merge against a copy (`CLAUDE_CONFIG_DIR=<tmp> python3 tools/install_user_env.py settings`) before installing for real.
-- After changing the scaffold's git gates (`templates/github/hooks/test-tamper.py`, `dod-evidence.py`), run `python3 tools/check_lefthook_gates.py`. Before tightening `test-tamper`, measure its false-positive rate on real history (run it per commit with `--range <sha>^..<sha>` over the last ~60 commits of swephrs, armilla and astrologica); a gate that cries wolf gets bypassed.
+- After changing the scaffold's git gates (`templates/github/hooks/test-tamper.py`, `dod-evidence.py`, `no-push-to-protected.sh`), run `python3 tools/check_lefthook_gates.py`. This repo uses its own copy of `no-push-to-protected.sh` in `.github/hooks/`; the check fails if the two differ. Before tightening `test-tamper`, measure its false-positive rate on real history (run it per commit with `--range <sha>^..<sha>` over the last ~60 commits of swephrs, armilla and astrologica); a gate that cries wolf gets bypassed.
 - After changing `tools/prune_cargo_targets.py`, run `python3 tools/check_prune_cargo_targets.py` (Windows, needs cargo), then the script itself with `--dry-run`.
 - After changing `templates/github/setup-github.sh`, run `bash tools/check_setup_github.sh` (a stub `gh`; nothing reaches GitHub).
-- After changing the guard step in `templates/github/workflows/release-please.yml`, run `bash tools/check_release_guard.sh`.
+- After changing the guard step in `templates/github/workflows/release-please.yml`, run `bash tools/check_release_guard.sh`. After changing `dependabot-auto-merge.yml`, run `bash tools/check_dependabot_auto_merge.sh`.
 - After changing `tools/pin_actions.py`, run `python3 tools/check_pin_actions.py`. After changing `tools/standards_sync.py`, the manifest or any synced template, run `bash tools/check_standards_sync.sh`; it also spell-checks the synced files with the dictionary projects receive. A word only one synced file uses goes in that file's `cspell:ignore` comment, not in the shared dictionary.
 - Workflow YAML changes should be validated with `gh workflow view` after push, or at minimum a YAML parse.
