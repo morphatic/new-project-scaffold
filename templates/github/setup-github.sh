@@ -14,7 +14,7 @@
 #     PR's commit messages. GitHub's default uses the commit's own subject for a
 #     one-commit PR, so a `feat!:` title could land as `feat:` and release as a
 #     minor version (#65). Commit messages, not the PR description, because
-#     that's where trailers are (BREAKING CHANGE:, Release-As:, Test-Change:)
+#     that's where BREAKING CHANGE: and Test-Change: trailers are
 #   - Creates the standard label set from .github/labels.json
 #   - Supply chain (standards v1, morphatic/new-project-scaffold#9):
 #       - Actions must be pinned to full commit SHAs (sha_pinning_required),
