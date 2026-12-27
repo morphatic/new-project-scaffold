@@ -90,6 +90,18 @@ No per-crate `rustfmt.toml` — the workspace one applies.
 
 If the root doesn't yet have workspace lints (e.g., `/bootstrap-monorepo` was skipped or is older), fall back to per-crate `[lints]` + `rustfmt.toml` from the standards doc.
 
+**Both modes:** add the dev profile from the standards doc's "Dev build size" section, unless it is already there. It keeps `target/` from filling the disk:
+
+```toml
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+```
+
+In workspace mode it goes in the **root** `Cargo.toml`, never the crate's: Cargo ignores profiles in member crates and only prints a warning.
+
 ### 6. Add blessed dependencies
 
 Add the dependencies called for by the NLSpec for this crate, using the "blessed dependencies" table in the standards doc. Look up current versions at runtime. Prefer `cargo add <crate>` inside `$TARGET` (it picks the latest compatible version automatically).

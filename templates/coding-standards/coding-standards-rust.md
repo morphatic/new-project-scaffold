@@ -70,6 +70,25 @@ CI: `cargo clippy --all-targets --all-features -- -D warnings`.
 
 Do NOT enable `clippy::nursery` or `clippy::restriction` as groups; cherry-pick from them. Per-project overrides go in the same `[lints]` table with a comment explaining why.
 
+## Dev build size (Cargo.toml `[profile.dev]`)
+
+```toml
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+```
+
+Goes in the workspace root `Cargo.toml`, or the crate's own if there is no workspace; Cargo ignores profiles in member crates. Every integration test file links its own program with its own debug symbols, and Cargo never deletes old ones. In armilla these settings cut a clean test build from 7.34 GB to 3.02 GB.
+
+Backtraces still give file and line for the workspace's own crates. What's lost is inspecting variables in a debugger:
+
+- For the workspace's own crates, set `CARGO_PROFILE_DEV_DEBUG=full` for that build.
+- `"*"` is every crate outside the workspace, our own git dependencies included. To step into them, add `--config 'profile.dev.package."*".debug="full"'` to the cargo command.
+
+Release profiles are unaffected.
+
 ## Formatting (`rustfmt.toml`)
 
 ```toml

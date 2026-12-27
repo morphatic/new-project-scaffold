@@ -90,6 +90,14 @@ pedantic = { level = "warn", priority = -1 }
 nursery  = { level = "warn", priority = -1 }
 # Do NOT enable clippy::restriction as a group — see the standards doc.
 
+# Smaller dev builds: backtraces keep file and line, debuggers lose variables.
+# See "Dev build size" in the standards doc.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [workspace.dependencies]
 # Shared deps the NLSpec calls for across multiple crates. Typical starters:
 # serde        = { version = "<verified>", features = ["derive"] }
