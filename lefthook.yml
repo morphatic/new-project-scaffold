@@ -9,6 +9,9 @@
 #   LEFTHOOK=0 git commit ...
 #   git commit --no-verify ...
 
+# If a hook can't find lefthook, fail instead of skipping every check.
+assert_lefthook_installed: true
+
 pre-commit:
   parallel: true
   commands:

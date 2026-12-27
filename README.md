@@ -51,7 +51,7 @@ Verify with: `pnpm list -g` and `gh auth status`.
 
 ### Windows-only: `LEFTHOOK_BIN` shim
 
-pnpm installs `lefthook` as a shell shim (`lefthook`, plus `lefthook.CMD`), and lefthook's generated git-hook scripts can't locate it on their own: they fall through to `Can't find lefthook in PATH` and **exit 0, so every hook is silently skipped**. Commits and pushes still succeed, which is why this goes unnoticed.
+pnpm installs `lefthook` as a shell shim (`lefthook`, plus `lefthook.CMD`), and lefthook's generated git-hook scripts can't locate it on their own: they fall through to `Can't find lefthook in PATH`. By default they then **exit 0, so every hook is silently skipped**. `lefthook.yml` sets `assert_lefthook_installed: true`, which makes the commit or push fail instead. A repo from before standards 3.0.2, or one where `lefthook install` hasn't run since, still skips silently.
 
 - **Claude Code:** `install.sh` sets `LEFTHOOK_BIN` in `~/.claude/settings.json` `env`, so agent shells get it.
 - **Your terminal:** add this to `~/.bash_profile`:
@@ -66,7 +66,7 @@ pnpm installs `lefthook` as a shell shim (`lefthook`, plus `lefthook.CMD`), and 
   [Environment]::SetEnvironmentVariable('LEFTHOOK_BIN', '/c/Users/<you>/AppData/Local/pnpm/lefthook', 'User')
   ```
 
-Check: a commit with a bad message must be rejected. If it goes through and printed `Can't find lefthook in PATH`, the hooks are not running.
+Check: a commit with a bad message must be rejected. If it goes through, or the message is `Can't find lefthook in PATH`, the hooks are not running.
 
 ---
 
@@ -96,7 +96,7 @@ What you get:
 - `lefthook.yml` — the local gates from `AGENTS.md`. They bind every agent and human, not just Claude Code:
   - **pre-commit:** `no-commit-on-protected.sh` (blocks commits on `main`/`master`/`develop`); `cspell`, `markdownlint`, `rustfmt`, `prettier` and `ruff` on staged files (each a no-op until its stack exists); `dod-evidence.py` (a ticked Definition-of-Done box must name its evidence — only the items the commit touches are checked).
   - **commit-msg:** `conventional-commits.sh`; **`test-tamper.py`**, which refuses an added skip/focus marker, a deleted test, a loosened tolerance, band or ceiling (for a number of decimal places, such as `toBeCloseTo`'s, fewer is looser), a lowered floor (a test's `FLOOR_*`/`MIN_*`, an assertion threshold, or the coverage floor in any of its forms, removal included), runner configuration that stops tests running (an `exclude`, a shorter vitest `include`, a cucumber `tags` filter), or an edited fixture/snapshot (binary data included) unless the commit message explains it with a `Test-Change: <why>` trailer. Environment-gated tests (`runIf`, env-reading `skipIf`) are allowed. Rust `#[cfg(test)]` modules inside `src/` get the same checks as `tests/`; the domain code around them doesn't. In `pyproject.toml`, a linter's or type checker's `exclude` isn't treated as test selection. It replaces the Claude-only `tdd-guard` with a check Codex can't miss either.
-  - **pre-push:** `no-push-to-protected.sh` (refuses a push that changes `main`/`master`/`develop` on the remote, whatever branch it comes from, and pushing commits while one of them is checked out; tags, deleting other branches and the first push that creates the branch are allowed); `docs-only-push.sh` (holds back a push whose commits touch only Markdown; override with `DOCS_ONLY_PUSH=1`); `run-tests.sh` (the project's suite, detected from `package.json` / `Cargo.toml` / `uv.lock`).
+  - **pre-push:** `no-push-to-protected.sh` (refuses a push that changes `main`/`master`/`develop` on the remote, whatever branch it comes from, and pushing commits while one of them is checked out; tags, deleting other branches and the first push that creates the branch are allowed); `docs-only-push.sh` (holds back a push whose commits touch only Markdown; override with `DOCS_ONLY_PUSH=1`); `run-tests.sh` (the project's suite, detected from `package.json` / `Cargo.toml` / `uv.lock`). The suite runs on the files on disk, so pushing a branch other than the one checked out is refused: switch to it first. A push with no new commits runs no tests. A pre-push command you add needs the same `files:` line and `{files}` in `run` as these, or lefthook skips it whenever the checked-out branch is already pushed.
   - A project whose definition of done needs more than the detected suite (swephrs: `--all-features`) puts its full test command in `.github/test-command`. `run-tests.sh` runs that instead, and sync never touches the file.
   - Skip one command for one run with `LEFTHOOK_EXCLUDE=<name>` and say why in the PR. CI's `test-tamper` job re-runs that check over the whole PR, so `--no-verify` doesn't get round it.
 - `.github/workflows/ci.yml` — compute-budget CI (pattern ported from heliotrek): a `changes` path-filter job gates `test` and `audit` so pushes only run jobs whose inputs could have changed; `lint` always runs; a weekly full-matrix schedule + `workflow_dispatch` keep the filters honest; every job carries `timeout-minutes`; the `CI (required check)` aggregate accepts success-or-skipped via `jq`. Test job has commented per-language templates to uncomment.
@@ -309,7 +309,7 @@ The tdd-guard hook needs no per-project setup — it fires on any git repo.
 - **cspell/markdownlint not running:** confirm `cspell` / `markdownlint` are on PATH (`pnpm list -g`). Confirm the project has `cspell.json` / `.markdownlint.json` at the repo root.
 - **tdd-guard blocked a legitimate skip:** add the `tdd-guard: allow-skip` marker in the same edit, with a stated reason.
 - **merge-guard prompted for something harmless:** expected when the command text merely mentions a guarded phrase (e.g. in a commit message). Approve it. If a pattern prompts on real everyday work, narrow it in `merge-guard.py` and add the case to `tools/check_merge_guard.py`.
-- **A commit printed `Can't find lefthook in PATH`:** the lefthook hooks did **not** run. `LEFTHOOK_BIN` is missing from that environment (see Prerequisites).
+- **A commit printed `Can't find lefthook in PATH`:** the lefthook hooks did **not** run, even if the commit went through. `LEFTHOOK_BIN` is missing from that environment (see Prerequisites).
 - **`setup-github.sh` fails with 404 / "resource not accessible":** the repo must exist on GitHub and you must be authenticated. `gh repo view` to confirm, then `gh auth status`.
 - **Pre-commit hook refuses a legitimate commit on `main`:** for a freshly-scaffolded repo, the first commit is made by the scaffold script *before* `lefthook install` runs, so the initial commit goes through. After that, use feature branches.
 
