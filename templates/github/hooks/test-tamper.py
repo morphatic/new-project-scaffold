@@ -13,14 +13,19 @@ commit explains them:
   3. a tolerance CHANGED: a line that mentions a tolerance (epsilon, tol,
      orb, delta, precision, toBeCloseTo, assert_relative_eq, ...) whose
      numeric value was edited, or a test's band / ceiling / bound raised
-     (smaller is stricter: tightening is fine);
+     (smaller is stricter: tightening is fine). A number of decimal places
+     (toBeCloseTo's precision, places=, PRECISION = 6) works the other way
+     round, and next to one the expected value may not change either;
   4. a floor LOWERED: a test's FLOOR_* / MIN_* / lower bound (how many rows
      must execute), an assertion threshold (`assert!(n >= FLOOR_X)` turned
      into `>= 0`), or a coverage floor (plinth/coverage-floor,
      --fail-under, --cov-fail-under, fail_under, vitest/jest thresholds)
-     (larger is stricter: raising is fine);
+     (larger is stricter: raising is fine), or a coverage floor removed;
   5. a fixture or snapshot EDITED or DELETED (adding new ones is fine),
-     binary fixtures included.
+     binary fixtures included;
+  6. runner configuration that CHANGES WHICH TESTS RUN: an exclude, a vitest
+     `include` or jest/playwright testMatch/testDir that loses an entry, a
+     cucumber `tags` filter, an edited package.json test script.
 
 Allowed without explanation: environment-gated tests that run when a key is
 present (`it.runIf(...)`, `describe.runIf(...)`, `skipIf` / `skipif` whose
@@ -47,7 +52,7 @@ Usage:
                         the range explains it)
 
 This replaces the Claude-only `tdd-guard` hook with a git-level check that
-binds every agent and human, and extends it to cases 2-5.
+binds every agent and human, and extends it to cases 2-6.
 """
 # cspell:ignore goldens xtest ulps rtol allclose adoc morphatic pytestmark vitest vite addopts norecursedirs testpaths bautotests ARCSEC basedpyright
 from __future__ import annotations
@@ -93,11 +98,13 @@ RS = (".rs",)
 SKIPS: list[tuple[re.Pattern[str], str, tuple[str, ...]]] = [
     (re.compile(p), name, exts)
     for p, name, exts in [
-        (r"\.skip\s*\(", ".skip(...)", JS),
-        (r"\.only\s*\(", ".only(...) (focus skips the rest)", JS),
-        (r"\bx(it|describe|test)\s*\(", "xit/xdescribe/xtest(...)", JS),
-        (r"\bf(it|describe)\s*\(", "fit/fdescribe(...) (focus skips the rest)", JS),
-        (r"\.todo\s*\(", ".todo(...)", JS),
+        # `(?:\.\w+)*` lets a modifier follow: it.skip.each([...])(...)
+        (r"\.skip(?:\.\w+)*\s*[(`]", ".skip(...)", JS),
+        (r"\.only(?:\.\w+)*\s*[(`]", ".only(...) (focus skips the rest)", JS),
+        (r"\bx(it|describe|test)(?:\.\w+)*\s*[(`]", "xit/xdescribe/xtest(...)", JS),
+        (r"\bf(it|describe)(?:\.\w+)*\s*[(`]", "fit/fdescribe(...) (focus skips the rest)", JS),
+        (r"\.todo(?:\.\w+)*\s*[(`]", ".todo(...)", JS),
+        (r"\b(?:it|test)(?:\.\w+)*\.fail(?:s|ing)(?:\.\w+)*\s*[(`]", ".fails(...) (passes when the test fails)", JS),
         (r"\bskip\s*:\s*true\b", "{ skip: true } test option", JS),
         (r"\bpytest\.mark\.(skip|xfail)\b(?!if)", "pytest.mark.skip / xfail (decorator, pytestmark or param marks)", PY),
         (r"@unittest\.skip", "@unittest.skip", PY),
@@ -125,12 +132,18 @@ LITERAL_GATE = re.compile(
 
 # Runner configuration that decides which tests run at all.
 RUNNER_CONFIG = re.compile(
-    r"(^|/)(vitest|vite|jest|playwright)\.config\.[cm]?[jt]s$|(^|/)(pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini|Cargo\.toml)$"
+    r"(^|/)(vitest|vite|jest|playwright|cucumber)\.config\.[cm]?[jt]s$|(^|/)\.?cucumber(rc)?\.(json|ya?ml|[cm]?js)$|(^|/)(pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini|Cargo\.toml)$"
 )
 RUNNER_SELECTION = re.compile(
     r"\b(exclude|testPathIgnorePatterns|testIgnore|addopts|norecursedirs|testpaths)\b"
     r"|--deselect|--ignore\b|(^|\s)-k\s|\bautotests\s*=\s*false|^\s*test\s*=\s*false"
 )
+CUCUMBER_CONFIG = re.compile(r"cucumber[^/]*$")
+CUCUMBER_TAGS = re.compile(r"""^[^#]*\btags["']?\s*:""")
+# Settings that list the tests to run, so losing an entry is the weakening.
+# `include` counts directly under `test:` (not coverage's or Vite's own).
+TEST_LIST_CONFIG = re.compile(r"(^|/)(vitest|vite|jest|playwright)\.config\.[cm]?[jt]s$")
+TEST_LIST = re.compile(r"\b(include|testMatch|testRegex|testDir)\s*:\s*")
 # pyproject.toml tables that only configure a linter or type checker. An
 # `exclude` there picks what gets linted, not which tests run (#42).
 LINT_TABLE = re.compile(r"tool\.(ruff|mypy|pyright|basedpyright|black|isort)(\.|$)")
@@ -142,14 +155,14 @@ TEST_DEF = re.compile(
     r"#\[(?:tokio::)?test\b"                              # Rust
     r"|(?:async\s+)?def\s+test_\w*"                        # Python
     r"|func\s+Test\w*\s*\("                                # Go
-    r"|(?:it|test)(?:\s*\.\s*\w+(?:\s*\([^)]*\))?)*\s*\("  # JS/TS: it(, it.skip(, it.runIf(x)(, test.each(t)(
+    r"|(?:it|test)(?:\s*\.\s*\w+(?:\s*\([^)]*\))?)*\s*[(`]"  # JS/TS: it(, it.skip(, it.runIf(x)(, test.each(t)(, it.each`...`
     r"|Scenario(?: Outline)?:"                             # Gherkin
     r"|@Test\b"                                            # JVM
     r")"
 )
 TOLERANCE_WORD = re.compile(
     r"(?i)\b(tol|tolerance|eps|epsilon|delta|orb|precision|ulps?|max_?err\w*|atol|rtol|abs_?tol|rel_?tol|places)\b"
-    r"|toBeCloseTo|assert_(?:relative|abs_diff|ulps)_eq|approx|assertAlmostEqual|isclose|allclose"
+    r"|toBeCloseTo|expect\.closeTo|assert_(?:relative|abs_diff|ulps)_eq|approx|assertAlmostEqual|isclose|allclose"
 )
 # A tolerance *constant*, compound names included (MAX_TOL, POSITION_TOLERANCE_DEG,
 # TOL_ARCSEC, LON_TOLERANCE): `\b` can't find TOL inside snake_case, so this is
@@ -160,6 +173,13 @@ TOLERANCE_CONST_UPPER = re.compile(r"\b[A-Z0-9_]*(TOL|TOLERANCE|EPS|EPSILON|ULPS
 NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:e[-+]?\d+)?(?:_?[fiu](?:32|64))?(?![\w.])", re.I)
 COMMENT_PREFIXES = ("//", "#", "*", "/*", "--", "<!--")
 TOLERANCE_NAME = re.compile(r"(?i)tol|tolerance|eps|epsilon|ulps?|precision|delta|max_?err|places|atol|rtol")
+# How many decimal places must match: LARGER is stricter (#64). A name such as
+# PRECISION is one when its value is a whole number; 1e-9 is a tolerance.
+PLACES_NAME = re.compile(r"(?i)precision|places")
+PLACES_KEY = re.compile(r"\b(?:precision|places)\s*[:=]\s*(\d+)(?![\w.])", re.I)
+CLOSE_CALL = re.compile(r"(\.toBeCloseTo|\bexpect\.closeTo|\bassertAlmostEqual)\s*\(")
+KEYWORD_ARG = re.compile(r"(\w+)\s*=(?!=)\s*(.*)", re.S)
+WHOLE = re.compile(r"[-+]?\d[\d_]*(?:_?[iu](?:8|16|32|64|128|size))?")
 # Test bounds where SMALLER is stricter, like a tolerance: *_BAND, *_CEILING,
 # UPPER_BOUND. Test vocabulary only: in source, a band is domain data (a
 # chart's ring band in armilla).
@@ -174,7 +194,7 @@ COVERAGE_FLOOR = re.compile(
     r"|\bcoverageThreshold\b"
 )
 COVERAGE_CONFIG = re.compile(r"(^|/)(vitest|vite|jest)\.config\.[cm]?[jt]s$")
-THRESHOLD_KEY = re.compile(r"\b(statements|branches|functions|lines|perFile)\s*:\s*\d")
+THRESHOLD_KEY = re.compile(r"\b(statements|branches|functions|lines)\s*:\s*(-?\d[\d.]*)")
 COVERAGE_FLOOR_FILE = re.compile(r"(^|/)coverage-floor$")
 # Assertion thresholds in tests. The operator says which way is looser.
 ASSERT_LINE = re.compile(r"\bassert|\bexpect\s*\(|\bdebug_assert")
@@ -364,8 +384,10 @@ def guarded_kind(path: str, line: str, in_test_path: bool) -> str | None:
         return None
     if COVERAGE_FLOOR_FILE.search(path) and NUMBER.search(line):
         return "floor"
-    if COVERAGE_FLOOR.search(line) or (COVERAGE_CONFIG.search(path) and THRESHOLD_KEY.search(line)):
+    if COVERAGE_FLOOR.search(line):
         return "floor"
+    if COVERAGE_CONFIG.search(path) and THRESHOLD_KEY.search(line):
+        return None  # floor_problems compares these key by key
     const_rx = TOLERANCE_CONST if in_test_path else TOLERANCE_CONST_UPPER
     m = ASSIGNED_NAME.search(line)
     if m:
@@ -401,8 +423,7 @@ def guarded_changes(path: str, hunks: list[tuple[list[str], list[str]]], in_test
         unnamed_a = [x for x in a_g if not ASSIGNED_NAME.search(x[0])]
         pairs += list(zip(unnamed_r, unnamed_a))
         for (old, kind), (new, _) in pairs:
-            a, b = NUMBER.findall(code_part(old)), NUMBER.findall(code_part(new))
-            if a == b or stricter(a, b, kind):
+            if not loosened(old, new, kind):
                 continue
             what = "floor lowered or changed" if kind == "floor" else "tolerance loosened or changed"
             out.append(f"{path}: {what}: {old.strip()[:60]!r} -> {new.strip()[:60]!r}")
@@ -450,11 +471,17 @@ RUST_MOD = re.compile(r"\s*(?P<item>(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{)")
 RUST_LITERAL = re.compile(
     r"""//[^\n]*|/\*|\b[bc]?r(?P<hashes>\#*)"|"(?:\\.|[^"\\])*"|'(?:\\(?:u\{[^}]*\}|x..|.)|[^'\\\n])'""", re.S
 )
+JS_LITERAL = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`""", re.S)
 BLOCK_COMMENT_EDGE = re.compile(r"/\*|\*/")
 BLOBS = re.compile(r"index ([0-9a-f]+)\.\.([0-9a-f]+)")
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)")
 
 TRAILING_COMMENT = re.compile(r"\s+(?://|#(?!\[)).*$")
+
+
+def blank(literal: re.Pattern[str], source: str) -> str:
+    """The source with every match replaced by spaces, newlines kept."""
+    return literal.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), source)
 
 
 def code_part(line: str) -> str:
@@ -484,6 +511,154 @@ def stricter(old: list[str], new: list[str], kind: str) -> bool:
     return all(abs(y) <= abs(x) for x, y in pairs)
 
 
+def split_args(code: str, text: str) -> list[str]:
+    """`text` split at its top-level commas. `code` is `text` with its strings
+    blanked, so a comma or bracket inside one doesn't count."""
+    out, depth, start = [], 0, 0
+    for i, c in enumerate(code):
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            out.append(text[start:i].strip())
+            start = i + 1
+    return [a for a in [*out, text[start:].strip()] if a]
+
+
+def decimal_places(line: str) -> tuple[list[str], str]:
+    """The numbers of decimal places a line asks for, and the line without
+    them. A call that leaves the number out gets its framework's default."""
+    line = code_part(line)
+    m = ASSIGNED_NAME.search(line)
+    if m and PLACES_NAME.search(m.group(1)):
+        values = NUMBER.findall(line[m.end():])
+        return (values, "") if values and all(WHOLE.fullmatch(v) for v in values) else ([], line)
+    code = blank(JS_LITERAL, line)
+    places: list[str] = []
+    rest, pos = "", 0
+    for call in CLOSE_CALL.finditer(code):
+        end = closing(code, call.end() - 1, "(", ")")
+        if end == len(code):
+            continue  # the call goes on on the next line
+        args = split_args(code[call.end() : end], line[call.end() : end])
+        index, default = 1, "2"
+        if "Almost" in call.group(1):  # Python: (first, second, places=7, msg=None, delta=None)
+            index, default = 2, "7"
+            named = {m.group(1): m.group(2) for a in args if (m := KEYWORD_ARG.match(a))}
+            if "delta" in named:
+                continue  # a tolerance, not a number of places
+            default = named.get("places", default)
+            args = [a for a in args if not KEYWORD_ARG.match(a)]
+        places.append(args[index] if len(args) > index else default)
+        rest += line[pos : call.end()] + ", ".join(args[:index])
+        pos = end
+    rest += line[pos:]
+    places += PLACES_KEY.findall(rest)
+    return places, PLACES_KEY.sub("", rest)
+
+
+def loosened(old: str, new: str, kind: str) -> bool:
+    """The guarded numbers of a line got weaker, or changed in a way that
+    can't be compared."""
+    if kind == "tol":
+        (old_places, old_rest), (new_places, new_rest) = decimal_places(old), decimal_places(new)
+        if old_places or new_places:
+            if NUMBER.findall(old_rest) != NUMBER.findall(new_rest) or len(old_places) != len(new_places):
+                return True
+            for x, y in zip(old_places, new_places):
+                a, b = to_float(x), to_float(y)
+                if x != y and (a is None) != (b is None):
+                    return True  # a number became a name, or the reverse
+                if a is not None and b is not None and b < a:
+                    return True
+            return False
+    a, b = NUMBER.findall(code_part(old)), NUMBER.findall(code_part(new))
+    return a != b and not stricter(a, b, kind)
+
+
+def test_lists(source: str) -> list[str] | None:
+    """The entries of a runner config's test lists (vitest `test.include`,
+    jest `testMatch`, playwright `testDir`), or None if it has none."""
+    code = blank(JS_LITERAL, source)
+    entries: list[str] | None = None
+    for m in TEST_LIST.finditer(code):
+        if m.group(1) == "include" and enclosing_key(code, m.start()) != "test":
+            continue
+        at = m.end()
+        if code[at : at + 1] == "[":
+            end = closing(code, at, "[", "]")
+            found = split_args(code[at + 1 : end], source[at + 1 : end])
+        else:
+            end = min((i for c in ",}\n" if (i := code.find(c, at)) >= 0), default=len(code))
+            found = [source[at:end].strip()]
+        entries = (entries or []) + [x for e in found for x in expand_braces(e.replace('"', "'"))]
+    return entries
+
+
+def expand_braces(glob: str) -> list[str]:
+    """`*.{ts,tsx}` as `*.ts` and `*.tsx`, so adding an alternative to a glob
+    isn't taken for replacing it."""
+    m = re.search(r"\{([^{}]*)\}", glob)
+    if not m:
+        return [glob]
+    return [x for alt in m.group(1).split(",") for x in expand_braces(glob[: m.start()] + alt + glob[m.end() :])]
+
+
+def enclosing_key(code: str, pos: int) -> str | None:
+    """The key of the object literal around `pos`: `test` in `test: { x`."""
+    depth = 0
+    for i in range(pos - 1, -1, -1):
+        if code[i] in ")]}":
+            depth += 1
+        elif code[i] in "([{":
+            if depth == 0:
+                m = re.search(r"([\w$]+)\s*:\s*$", code[:i])
+                return m.group(1) if m else None
+            depth -= 1
+    return None
+
+
+def lost_tests(path: str, d: dict) -> bool:
+    """A test list lost an entry, or a config that had none got one."""
+    old, new = (test_lists(git("cat-file", "blob", sha)) for sha in d["blobs"])
+    if old is None or new is None:
+        return old is not new
+    return any(old.count(e) > new.count(e) for e in old)
+
+
+def floor_problems(files: dict[str, dict]) -> list[str]:
+    """Coverage floors removed, and vitest/jest thresholds lowered. Counted
+    over the whole diff, so moving one to another file is fine."""
+    out = []
+    old_t: dict[str, list[float]] = {}
+    new_t: dict[str, list[float]] = {}
+    gone, came = [], 0
+    for path, d in files.items():
+        for side, into in (("removed", old_t), ("added", new_t)):
+            for line in d[side]:
+                if line.lstrip().startswith(COMMENT_PREFIXES):
+                    continue
+                if COVERAGE_CONFIG.search(path):
+                    for m in THRESHOLD_KEY.finditer(line):
+                        into.setdefault(m.group(1), []).append(float(m.group(2)))
+                in_floor_file = COVERAGE_FLOOR_FILE.search(path) and NUMBER.search(line)
+                if in_floor_file or (COVERAGE_FLOOR.search(line) and not DOC_EXT.search(path)):
+                    if side == "removed":
+                        gone.append(f"{path}: {line.strip()[:80]}")
+                    else:
+                        came += 1
+    if len(gone) > came:
+        out.append(f"coverage floor removed: {gone[0]}")
+    for key, was in old_t.items():
+        now = sorted(new_t.get(key, []), reverse=True)
+        if len(now) < len(was):
+            out.append(f"coverage threshold removed: {key}")
+        elif any(n < w for n, w in zip(now, sorted(was, reverse=True))):
+            out.append(f"coverage threshold lowered: {key}")
+    return out
+
+
 def find_problems(diff: str, name_status: str) -> list[str]:
     problems: list[str] = []
     files = parse_diff(diff)
@@ -491,7 +666,9 @@ def find_problems(diff: str, name_status: str) -> list[str]:
     status = {new: s for s, _sim, _old, new in entries}
 
     for s, sim, old, new in entries:
-        if s == "D":
+        if s == "D" and COVERAGE_FLOOR_FILE.search(old):
+            problems.append(f"{old}: coverage floor deleted")
+        elif s == "D":
             # Deleting a whole test file under a test path (not a Rust source
             # file that merely contains unit tests) or a fixture.
             if (TEST_PATH.search(old) and not DOC_EXT.search(old)) or FIXTURE_PATH.search(old):
@@ -513,6 +690,7 @@ def find_problems(diff: str, name_status: str) -> list[str]:
             # From name-status, not the diff: a binary fixture has no +/- lines.
             problems.append(f"{new}: fixture/snapshot edited")
 
+    problems += floor_problems(files)
     for path, d in files.items():
         st = status.get(path, "M")
         ext = ext_of(path)
@@ -534,8 +712,11 @@ def find_problems(diff: str, name_status: str) -> list[str]:
                 problems.append(f"{path}: {removed_defs - added_defs} test definition(s) removed")
         if RUNNER_CONFIG.search(path):
             for line in runner_config_added(path, d):
-                if RUNNER_SELECTION.search(line) and not line.lstrip().startswith(("#", "//")):
+                selects = RUNNER_SELECTION.search(line) or (CUCUMBER_CONFIG.search(path) and CUCUMBER_TAGS.search(line))
+                if selects and not line.lstrip().startswith(("#", "//")):
                     problems.append(f"{path}: changes which tests run: {line.strip()[:80]}")
+        if TEST_LIST_CONFIG.search(path) and st != "A" and lost_tests(path, d):
+            problems.append(f"{path}: changes which tests run: its list of tests (include, testMatch, testDir) is new, gone or lost an entry")
         if path.endswith("package.json"):
             old_scripts = [l.strip().rstrip(",") for l in d["removed"] if PKG_TEST_SCRIPT.search(l)]
             new_scripts = [l.strip().rstrip(",") for l in d["added"] if PKG_TEST_SCRIPT.search(l)]

@@ -8,7 +8,7 @@ refuses it. Run after changing either script:
 
     python3 tools/check_lefthook_gates.py
 """
-# cspell:ignore goldens untick muls backticked pytestmark vitest addopts naddopts regen AYANAMSHA ephe sepl testpaths ntestpaths
+# cspell:ignore goldens untick muls backticked pytestmark vitest vite addopts naddopts regen AYANAMSHA ephe sepl testpaths ntestpaths
 from __future__ import annotations
 
 import importlib.util
@@ -97,6 +97,22 @@ PY_BASE = "import pytest\n\n\ndef test_a():\n    assert f() == pytest.approx(1.0
 PYPROJECT = '[project]\nname = "x"\n\n[tool.ruff]\nline-length = 100\n\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
 
 # (name, base files, staged change, commit message, expect refused?)
+TS_TABLE = "it.each`\n  a | b\n  ${1} | ${2}\n`('adds $a', ({ a, b }) => { expect(f(a)).toBe(b); });\n"
+VITEST = """export default defineConfig({
+  test: {
+    globals: true,
+    include: [
+      'src/**/*.{test,spec}.ts',
+      'tests/**/*.test.ts',
+    ],
+    coverage: {
+      include: ['src/**'],
+      thresholds: { statements: 97, lines: 98 },
+    },
+  },
+});
+"""
+
 CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("adds it.skip", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "it.skip('subs'")}, "test: x", True),
     ("adds .only", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "it.only('subs'")}, "test: x", True),
@@ -178,6 +194,74 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("src/ test module below a multi-line attribute", {"src/a.rs": RS_SRC.replace("#[allow(clippy::unwrap_used)]", RS_LONG_ATTR)}, {"src/a.rs": RS_SRC.replace("#[allow(clippy::unwrap_used)]", RS_LONG_ATTR).replace("epsilon = 1e-9", "epsilon = 1e-1")}, "test: x", True),
     ("orb below a test module that ends in a comment", {"src/a.rs": RS_SRC.replace("}\n\nfn after", "} // mod tests\n\nfn after")}, {"src/a.rs": RS_SRC.replace("}\n\nfn after", "} // mod tests\n\nfn after").replace("orb: 6.0", "orb: 7.0")}, "feat: x", False),
     ("cfg(test) on a fn doesn't open a module", {"src/a.rs": "#[cfg(test)]\nfn h() {}\nmod m {\n    fn f() { g(Aspect { orb: 8.0 }); }\n}\n"}, {"src/a.rs": "#[cfg(test)]\nfn h() {}\nmod m {\n    fn f() { g(Aspect { orb: 9.0 }); }\n}\n"}, "feat: x", False),
+    # decimal places: larger is stricter (#64)
+    *[
+        (f"decimal places: {name}", {path: f"{old}\n"}, {path: f"{new}\n"}, "test: x", refused)
+        for name, path, old, new, refused in [
+            ("toBeCloseTo loosened", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 9);", "expect(x).toBeCloseTo(1.5, 0);", True),
+            ("toBeCloseTo tightened", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 2);", "expect(x).toBeCloseTo(1.5, 6);", False),
+            ("toBeCloseTo precision dropped (the default is 2)", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 9);", "expect(x).toBeCloseTo(1.5);", True),
+            ("toBeCloseTo precision added", "src/a.test.ts", "expect(x).toBeCloseTo(1.5);", "expect(x).toBeCloseTo(1.5, 6);", False),
+            ("toBeCloseTo precision added below the default", "src/a.test.ts", "expect(x).toBeCloseTo(1.5);", "expect(x).toBeCloseTo(1.5, 1);", True),
+            ("toBeCloseTo expected value lowered", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 9);", "expect(x).toBeCloseTo(1.4, 9);", True),
+            ("toBeCloseTo expected value changed while tightening", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 6);", "expect(x).toBeCloseTo(1.4, 9);", True),
+            ("toBeCloseTo with commas inside its arguments", "src/a.test.ts", "expect(f(1, 2)).toBeCloseTo(g('a,)', [3, 4]), 9);", "expect(f(1, 2)).toBeCloseTo(g('a,)', [3, 4]), 3);", True),
+            ("two toBeCloseTo on a line, the second loosened", "src/a.test.ts", "expect(x).toBeCloseTo(1, 9); expect(y).toBeCloseTo(2, 9);", "expect(x).toBeCloseTo(1, 9); expect(y).toBeCloseTo(2, 3);", True),
+            ("toBeCloseTo number replaced by a name", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 9);", "expect(x).toBeCloseTo(1.5, LOOSE);", True),
+            ("toBeCloseTo reworded only", "src/a.test.ts", "expect(x).toBeCloseTo(1.5, 9);", "expect(sun.lon).toBeCloseTo(1.5, 9); // degrees", False),
+            ("expect.closeTo loosened", "src/a.test.ts", "expect(p).toEqual({ x: expect.closeTo(1.5, 9) });", "expect(p).toEqual({ x: expect.closeTo(1.5, 1) });", True),
+            ("PRECISION lowered", "src/a.test.ts", "const PRECISION = 6;", "const PRECISION = 2;", True),
+            ("PRECISION raised", "src/a.test.ts", "const PRECISION = 2;", "const PRECISION = 6;", False),
+            ("PRECISION as a tolerance, widened", "tests/t.rs", "const PRECISION: f64 = 1e-9;", "const PRECISION: f64 = 1e-3;", True),
+            ("PRECISION as a tolerance, tightened", "tests/t.rs", "const PRECISION: f64 = 1e-3;", "const PRECISION: f64 = 1e-9;", False),
+            ("places= lowered", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, places=9)", "        self.assertAlmostEqual(x, 1.5, places=2)", True),
+            ("places= raised", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, places=2)", "        self.assertAlmostEqual(x, 1.5, places=9)", False),
+            ("positional places lowered", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, 9)", "        self.assertAlmostEqual(x, 1.5, 2)", True),
+            ("places= raised above the default of 7", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5)", "        self.assertAlmostEqual(x, 1.5, places=9)", False),
+            ("places= swapped for a delta", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, places=9)", "        self.assertAlmostEqual(x, 1.5, delta=0.5)", True),
+            ("delta= tightened", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, delta=0.5)", "        self.assertAlmostEqual(x, 1.5, delta=0.1)", False),
+            ("delta= widened", "tests/test_a.py", "        self.assertAlmostEqual(x, 1.5, delta=0.1)", "        self.assertAlmostEqual(x, 1.5, delta=0.5)", True),
+        ]
+    ],
+    # tests that stop running (#64)
+    *[
+        (f"adds {new}", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace(old, new)}, "test: x", refused)
+        for old, new, refused in [
+            ("it('subs'", "it.skip.each([1])('subs'", True),
+            ("it('subs'", "it.skip.each`a`('subs'", True),
+            ("describe('a'", "describe.only.each([1])('a'", True),
+            ("it('subs'", "it.fails('subs'", True),
+            ("it('subs'", "xit.each([1])('subs'", True),
+            ("it('subs'", "it.each([1])('subs'", False),
+            ("it('subs'", "it.concurrent('subs'", False),
+        ]
+    ],
+    ("deletes an it.each`...` table", {"src/a.test.ts": TS_BASE + TS_TABLE}, {"src/a.test.ts": TS_BASE}, "test: x", True),
+    ("adds an it.each`...` table", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE + TS_TABLE}, "test: x", False),
+    *[
+        (f"vitest config: {name}", {"vitest.config.ts": VITEST}, {"vitest.config.ts": VITEST.replace(old, new)}, "chore: x", refused)
+        for name, old, new, refused in [
+            ("include narrowed", "'tests/**/*.test.ts'", "'tests/fast/**/*.test.ts'", True),
+            ("include entry removed", "      'tests/**/*.test.ts',\n", "", True),
+            ("include entry added", "      'tests/**/*.test.ts',\n", "      'tests/**/*.test.ts',\n      'e2e/**/*.test.ts',\n", False),
+            ("include put on one line", "[\n      'src/**/*.{test,spec}.ts',\n      'tests/**/*.test.ts',\n    ]", "['src/**/*.{test,spec}.ts', 'tests/**/*.test.ts']", False),
+            ("include glob widened with braces", "'tests/**/*.test.ts'", "'tests/**/*.test.{ts,tsx}'", False),
+            ("include glob narrowed inside braces", "*.{test,spec}.ts", "*.{test}.ts", True),
+            ("coverage include changed", "include: ['src/**']", "include: ['src/core/**']", False),
+            ("thresholds deleted", "      thresholds: { statements: 97, lines: 98 },\n", "", True),
+            ("one threshold deleted", "statements: 97, ", "", True),
+            ("thresholds reformatted", "{ statements: 97, lines: 98 }", "{\n        statements: 97,\n        lines: 98,\n      }", False),
+            ("unrelated setting", "globals: true", "globals: false", False),
+        ]
+    ],
+    ("vitest include added to a config without one", {"vitest.config.ts": "export default {\n  test: {},\n};\n"}, {"vitest.config.ts": "export default {\n  test: { include: ['src/fast/**'] },\n};\n"}, "chore: x", True),
+    ("vitest include in a new config", {"a.txt": "a\n"}, {"vitest.config.ts": VITEST}, "chore: x", False),
+    ("thresholds moved to another config", {"vite.config.ts": VITEST}, {"vite.config.ts": VITEST.replace("      thresholds: { statements: 97, lines: 98 },\n", ""), "vitest.config.ts": "export default { test: { coverage: {\n  thresholds: { statements: 97, lines: 98 },\n} } };\n"}, "chore: x", False),
+    ("--fail-under deleted", {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/ci.yml": "      - run: cargo tarpaulin\n"}, "ci: x", True),
+    ("--fail-under moved to plinth/coverage-floor", {".github/workflows/ci.yml": "      - run: cargo tarpaulin --fail-under 95\n"}, {".github/workflows/ci.yml": "      - run: cargo llvm-cov --fail-under-lines $(cat plinth/coverage-floor)\n", "plinth/coverage-floor": "98\n"}, "ci: x", False),
+    ("plinth/coverage-floor deleted", {"plinth/coverage-floor": "90\n"}, {"plinth/coverage-floor": None}, "chore: x", True),
+    ("cucumber.json tags filter added", {"cucumber.json": '{\n  "default": {\n    "format": ["progress"]\n  }\n}\n'}, {"cucumber.json": '{\n  "default": {\n    "tags": "@smoke",\n    "format": ["progress"]\n  }\n}\n'}, "chore: x", True),
+    ("cucumber.json format changed", {"cucumber.json": '{\n  "default": {\n    "format": ["progress"]\n  }\n}\n'}, {"cucumber.json": '{\n  "default": {\n    "format": ["html"]\n  }\n}\n'}, "chore: x", False),
     # allowed
     ("trailer explains it", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "it.skip('subs'")}, "test: x\n\nTest-Change: flaky upstream, tracked in #12\n", False),
     ("inline legacy marker", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "// tdd-guard: allow-skip (tracked in #3)\n  it.skip('subs'").replace("it.skip('subs', () => { expect(sub(3, 1)).toBe(2); });", "it.skip('subs', () => { expect(sub(3, 1)).toBe(2); }); // tdd-guard: allow-skip")}, "test: x", False),
