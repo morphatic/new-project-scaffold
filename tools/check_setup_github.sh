@@ -16,7 +16,7 @@ cat > "$WORK/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 # Settings: DEF (default branch), COMPARE (ahead count | 404 | net),
 # BRANCHES, CLASSIC (branches with classic protection), RULESETS (json | fail),
-# BYPASS (count), RULESET_WRITE (ok | fail)
+# BYPASS (count), RULESET_WRITE (ok | fail), CLASSIC_READ (ok | net)
 http404() { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 net() { echo "error connecting to api.github.com" >&2; exit 1; }
 has() { [[ " $1 " == *" $2 "* ]]; }
@@ -26,7 +26,7 @@ case "$args" in
   "repo view --json visibility"*) echo PRIVATE ;;
   *defaultBranchRef*) echo "$DEF" ;;
   "api repos/o/r/compare/"*) case "$COMPARE" in 404) http404 ;; net) net ;; *) echo "$COMPARE" ;; esac ;;
-  "api repos/o/r/branches/"*/protection) b=${args#*branches/}; has "$CLASSIC" "${b%/protection}" || http404 ;;
+  "api repos/o/r/branches/"*/protection) [[ "${CLASSIC_READ:-ok}" == net ]] && net; b=${args#*branches/}; has "$CLASSIC" "${b%/protection}" || http404 ;;
   "api repos/o/r/branches/"*) [[ "$COMPARE" == net ]] && net; has "$BRANCHES" "${args#*branches/}" || http404 ;;
   "api repos/o/r/rulesets") [[ "$RULESETS" == fail ]] && http404; echo "$RULESETS" ;;
   "api repos/o/r/rulesets/"*bypass_actors*) echo "${BYPASS:-0}" ;;
@@ -65,6 +65,8 @@ CLASSIC="main develop"                   scenario two-tier-dry --dry-run &
 RULESETS="$MAIN_RULESET" BYPASS=1        scenario existing &
 CLASSIC="main develop" RULESET_WRITE=fail scenario refused &
 CLASSIC="main develop" RULESETS=fail RULESET_WRITE=fail scenario unavailable &
+CLASSIC="main develop" CLASSIC_READ=net  scenario classic-unread &
+BRANCHES=main RULESETS=fail              scenario trunk-unread --trunk-only &
 BRANCHES=main                            scenario trunk --trunk-only &
 BRANCHES=main RULESETS="$MAIN_RULESET"   scenario was-two-tier --trunk-only &
 wait
@@ -110,7 +112,10 @@ for s in refused unavailable; do
   ok "ruleset $s: classic protection kept" "$(rc $s) $(calls $s DELETE)" "0 0"
   ok "ruleset $s: reported" "$(says $s "ruleset 'Protect main' not applied")" yes
 done
+ok "classic protection unreadable: says so, for both branches" "$(grep -c "couldn't read its classic protection" "$WORK/classic-unread/out") $(says classic-unread "error connecting")" "2 yes"
+ok "no classic protection: no such warning" "$(says existing "couldn't read its classic protection")" no
 
+ok "trunk-only: rulesets unreadable, says what to check" "$(rc trunk-unread) $(says trunk-unread "'Protect main'")" "0 yes"
 ok "trunk-only: squash only, classic protection" "$(rc trunk) $(calls trunk '--enable-merge-commit=false') $(calls trunk 'PUT .*branches/main/protection')" "0 1 1"
 ok "trunk-only: no branch ruleset created" "$(calls trunk '"target":"branch"')" 0
 ok "was two-tier: main's ruleset switches to squash" "$(rule was-two-tier main "$MERGE_RULES")" '["squash",true,true]'

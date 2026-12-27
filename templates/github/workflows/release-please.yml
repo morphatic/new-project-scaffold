@@ -1,7 +1,7 @@
-# cspell:ignore startswith
+# cspell:ignore endswith slurpfile startswith
 name: Release Please
 
-# Reads Conventional Commits on the default branch and opens/updates a
+# Reads Conventional Commits on `main` and opens/updates a
 # release PR with bumped version + generated CHANGELOG. Merging that PR
 # tags the release and (optionally) publishes artifacts.
 #
@@ -171,29 +171,47 @@ jobs:
             esac
           }
 
-          # skipped_since <path> <tag>: the feat, fix, perf, revert and breaking
-          # commits on main that the tag doesn't contain but that are older than
-          # it, and that no open release PR lists.
+          # skipped_since <path> <component> <tag>: the feat, fix, perf, revert
+          # and breaking commits on main that the tag doesn't contain but that
+          # are older than it, and that this package's release PR doesn't list.
+          # The changelog rewrites a subject: no type, `#12` and `@name` as
+          # links, `<` as `&lt;`. So entries are compared as plain text, by PR
+          # number or by description.
+          prs=$(mktemp)
+          gh pr list --repo "$REPO" --state open --limit 100 --json headRefName,body > "$prs"
           skipped_since() {
-            local date sha subject
-            date=$(gh api "repos/${REPO}/commits/$2" --jq .commit.committer.date | tr -d '\r')
-            gh api --paginate "repos/${REPO}/compare/$2...${GITHUB_SHA}?per_page=100" \
-              | jq -r --arg date "$date" '.commits[]
-                  | (.commit.message | split("\n")[0]) as $subject
-                  | select((.parents | length) == 1 and .commit.committer.date <= $date
-                      and ($subject | test("^((feat|fix|perf|revert)(\\([^)]*\\))?!?|[a-z]+(\\([^)]*\\))?!): ")))
+            local date
+            date=$(gh api "repos/${REPO}/commits/$3" --jq .commit.committer.date | tr -d '\r') || return 1
+            gh api --paginate "repos/${REPO}/compare/$3...${GITHUB_SHA}?per_page=100" \
+              | jq -r --arg date "$date" --arg component "$2" --slurpfile prs "$prs" '
+                  [ $prs[0][]
+                    | select(.headRefName | startswith("release-please--"))
+                    | select($component == "" or (.headRefName | endswith("--components--" + $component)
+                        or (contains("--components--") | not)))
+                    | .body | split("\n")[] | select(startswith("* "))
+                    | gsub("\\[(?<text>[^\\]]*)\\]\\([^)]*\\)"; .text)
+                    | gsub("&lt;"; "<") | gsub("&gt;"; ">") | gsub("&amp;"; "&")
+                    | sub("^\\* (\\*\\*[^*]*:\\*\\* )?"; "") | sub("\\s+$"; "")
+                  ] as $entries
+                  | .commits[]
+                  | .commit.message as $message
+                  | ($message | split("\n")[0] | sub("\\s+$"; "")) as $subject
+                  | select((.parents | length) == 1 and .commit.committer.date <= $date)
+                  | select(($subject | test("^((feat|fix|perf|revert)(\\([^)]*\\))?!?|[a-z]+(\\([^)]*\\))?!): "))
+                      or ($message | test("(^|\n)BREAKING[ -]CHANGE: ")))
+                  | (($subject | capture(" (?<number>\\(#[0-9]+\\))$") | .number) // null) as $number
+                  | ($subject | sub("^[a-z]+(\\([^)]*\\))?!?: "; "") | sub(" \\(#[0-9]+\\)$"; "")) as $description
+                  | select(any($entries[]; ($number != null and contains($number))
+                      or . == $description or startswith($description + " (")) | not)
                   | "\(.sha) \($subject)"' | tr -d '\r' \
               | while read -r sha subject; do
-                  if [ "$1" != "." ] && ! gh api "repos/${REPO}/commits/${sha}" --jq '.files[].filename' | grep "^$1/" >/dev/null; then
-                    continue
+                  if [ "$1" != "." ]; then
+                    files=$(gh api "repos/${REPO}/commits/${sha}" --jq '.files[].filename') || exit 1
+                    [[ $'\n'"$files" == *$'\n'"$1/"* ]] || continue
                   fi
-                  # The changelog drops the type and the PR number.
-                  description=$(sed -E 's/^[^:]*: //; s/ \(#[0-9]+\)$//' <<< "$subject")
-                  grep -F -- "$description" <<< "$release_prs" >/dev/null || echo "$subject"
+                  echo "$subject"
                 done
           }
-          release_prs=$(gh pr list --repo "$REPO" --state open --json headRefName,body \
-            --jq '.[] | select(.headRefName | startswith("release-please--")) | .body')
 
           missing=0
           skipped=""
@@ -214,7 +232,11 @@ jobs:
             fi
             if tag_exists "$expected"; then
               echo "Verified ${expected} is tagged."
-              skipped+=$(skipped_since "$path" "$expected")$'\n'
+              if ! found=$(skipped_since "$path" "$comp" "$expected"); then
+                echo "::error::Could not check ${expected} for changes release-please skipped (see above). Re-run this workflow."
+                exit 1
+              fi
+              skipped+="$found"$'\n'
             else
               echo "::error::${path} records ${version}, but tag ${expected} does not exist."
               missing=1

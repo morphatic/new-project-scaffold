@@ -312,6 +312,7 @@ TAG_RULESET='{
     { "type": "update", "parameters": { "update_allows_fetch_and_merge": false } }
   ]
 }'
+RULESETS_READ=1
 if rulesets_json=$(gh api "repos/$OWNER_REPO/rulesets" 2>/dev/null); then
   existing_ruleset=$(jq -r '.[] | select(.name == "Protect release tags") | .id' <<<"$rulesets_json" | head -n1 | tr -d '\r')
   if [[ -n "$existing_ruleset" ]]; then
@@ -320,6 +321,7 @@ if rulesets_json=$(gh api "repos/$OWNER_REPO/rulesets" 2>/dev/null); then
     BODY="$TAG_RULESET" try "tag ruleset (created)" gh api --method POST "repos/$OWNER_REPO/rulesets" --input - <<<"$TAG_RULESET"
   fi
 else
+  RULESETS_READ=0
   rulesets_json='[]'  # on an error, gh prints the response body to stdout
   echo "  ⚠ tag ruleset: rulesets aren't available for this repo (plan or permissions); skipped." >&2
 fi
@@ -485,9 +487,13 @@ protect_two_tier() {
     echo "    repo require GitHub Pro or Team." >&2
     return 0
   fi
-  if gh api "repos/$OWNER_REPO/branches/$branch/protection" >/dev/null 2>&1; then
+  local err
+  if err=$(gh api "repos/$OWNER_REPO/branches/$branch/protection" 2>&1 >/dev/null); then
     try "$branch: classic branch protection removed (the ruleset replaces it)" \
       gh api --method DELETE "repos/$OWNER_REPO/branches/$branch/protection"
+  elif ! grep -q "HTTP 404" <<<"$err"; then
+    echo "  ⚠ $branch: couldn't read its classic protection — $(tail -n1 <<<"$err")" >&2
+    echo "    If it has any, both now apply and PRs can't merge. Re-run this script." >&2
   fi
 }
 
@@ -495,7 +501,10 @@ if [[ $TRUNK_ONLY -eq 1 ]]; then
   protect_branch main
   # A repo that was two-tier has a ruleset allowing only merge commits, which
   # are now off: no PR could merge.
-  if [[ -n "$(ruleset_id main)" ]]; then
+  if [[ $RULESETS_READ -eq 0 ]]; then
+    echo "  ⚠ couldn't check for a 'Protect main' ruleset. If this repo was two-tier, it still allows" >&2
+    echo "    merge commits only and no PR can merge: re-run this script." >&2
+  elif [[ -n "$(ruleset_id main)" ]]; then
     apply_ruleset main squash || true
   fi
 else
