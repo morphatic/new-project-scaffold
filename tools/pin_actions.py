@@ -15,7 +15,11 @@ The trailing `# vX.Y.Z` comment is what lets Dependabot keep the pin current.
 
 Branch refs with no releases (e.g. dtolnay/rust-toolchain@stable) are pinned
 to the newest commit on that branch that is at least --min-age-days old, with
-the branch name as the comment. Left alone:
+the branch name as the comment. dtolnay/rust-toolchain's version refs
+(`@1.98.0`, or `@<sha> # 1.98.0`) work the same way: that ref IS the Rust
+version it installs, so the pin only ever moves within that version's branch,
+never to another version or to the action's own `v1` release (#42, #43).
+Left alone:
   - local (`./...`) and docker:// references;
   - a bare SHA with no comment (someone pinned it deliberately);
   - a reference whose comment says more than its version label, e.g.
@@ -64,6 +68,11 @@ USES = re.compile(
 )
 SEMVER = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
+# Actions whose version-shaped refs name the toolchain they install, not a
+# release of the action. Each such ref is a branch. `v1` (with the `v`) is
+# still a release of the action, which takes a `toolchain:` input instead.
+TOOLCHAIN_REF_ACTIONS = {"dtolnay/rust-toolchain"}
+TOOLCHAIN_VERSION = re.compile(r"^\d+(\.\d+){0,2}$")
 
 
 class Offline(Exception):
@@ -129,6 +138,8 @@ class Resolver:
             label = (comment or "").lstrip(" \t#").split()[:1]
             ref = label[0] if label else ref
         sv = semver_key(ref)
+        if repo.lower() in TOOLCHAIN_REF_ACTIONS and TOOLCHAIN_VERSION.match(ref):
+            sv = None  # a branch named after the toolchain version
         major = sv[0] if (sv and self.same_major) else None
         key = (repo, ref if sv is None else f"<release:{major}>")
         if key not in self.cache:

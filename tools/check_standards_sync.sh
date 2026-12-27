@@ -100,6 +100,19 @@ out=$(S apply . 2>&1); grep -q "merged   cspell.json" <<<"$out"; ok "cspell word
 echo "9.0.0" > plinth/STANDARDS_VERSION
 S apply . >/dev/null 2>&1; ok "apply refuses when project is newer" $? 2
 
+# The files a project receives pass the spell check it receives (#43): words
+# only one file uses sit in that file's `cspell:ignore` comment. The coding
+# standards are normally copied by the /bootstrap-* commands; this repo's own
+# cspell config skips them, so nothing else would notice.
+if command -v cspell >/dev/null 2>&1; then
+  cp "$WT/templates/config/cspell.json" cspell.json
+  cp "$WT"/templates/coding-standards/*.md plinth/
+  unknown=$(cspell --no-progress --no-summary --dot "**/*" 2>&1)
+  ok "synced files pass the template spell check" "$?:$unknown" "0:"
+else
+  echo "skip spell check (cspell not on PATH)"
+fi
+
 cd .. && mkdir notrepo && S check notrepo >/dev/null 2>&1; ok "non-repo -> exit 2" $? 2
 
 cd / && rm -rf "$WORK"

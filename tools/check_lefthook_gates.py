@@ -8,7 +8,7 @@ refuses it. Run after changing either script:
 
     python3 tools/check_lefthook_gates.py
 """
-# cspell:ignore untick muls backticked pytestmark vitest addopts naddopts regen AYANAMSHA ephe sepl
+# cspell:ignore untick muls backticked pytestmark vitest addopts naddopts regen AYANAMSHA ephe sepl testpaths ntestpaths
 from __future__ import annotations
 
 import os
@@ -85,6 +85,8 @@ fn after(orb: f64) { draw(Aspect { orb: 6.0 }); }
 """
 PY_BASE = "import pytest\n\n\ndef test_a():\n    assert f() == pytest.approx(1.0, abs=1e-9)\n"
 
+PYPROJECT = '[project]\nname = "x"\n\n[tool.ruff]\nline-length = 100\n\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
+
 # (name, base files, staged change, commit message, expect refused?)
 CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("adds it.skip", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "it.skip('subs'")}, "test: x", True),
@@ -121,6 +123,15 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("vitest config exclude", {"vitest.config.ts": "export default {\n  test: {},\n};\n"}, {"vitest.config.ts": "export default {\n  test: { exclude: ['src/slow/**'] },\n};\n"}, "chore: x", True),
     ("pytest addopts -k", {"pyproject.toml": "[tool.pytest.ini_options]\n"}, {"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '-k \"not slow\"'\n"}, "chore: x", True),
     ("package.json test script narrowed", {"package.json": "{\n  \"scripts\": {\n    \"test\": \"vitest run\"\n  }\n}\n"}, {"package.json": "{\n  \"scripts\": {\n    \"test\": \"vitest run src/fast\"\n  }\n}\n"}, "chore: x", True),
+    # which pyproject.toml table a key is in (#42)
+    ("pytest testpaths below a ruff table", {"pyproject.toml": PYPROJECT}, {"pyproject.toml": PYPROJECT.replace('testpaths = ["tests"]', 'testpaths = ["tests/fast"]')}, "chore: x", True),
+    ("pytest addopts added with a ruff exclude", {"pyproject.toml": PYPROJECT}, {"pyproject.toml": PYPROJECT.replace("line-length = 100", 'line-length = 100\nextend-exclude = [".github/hooks"]') + "addopts = '--deselect tests/a.py'\n"}, "chore: x", True),
+    ("exclude in a table that isn't a linter's", {"pyproject.toml": PYPROJECT}, {"pyproject.toml": PYPROJECT + '\n[tool.uv.workspace]\nexclude = ["packages/slow"]\n'}, "chore: x", True),
+    ("exclude in a table whose name only starts like ruff", {"pyproject.toml": PYPROJECT}, {"pyproject.toml": PYPROJECT + '\n[tool.ruffian]\nexclude = ["a"]\n'}, "chore: x", True),
+    ("ruff extend-exclude and force-exclude", {"pyproject.toml": PYPROJECT}, {"pyproject.toml": PYPROJECT.replace("line-length = 100", 'line-length = 100\nextend-exclude = [".github/hooks"]\nforce-exclude = true')}, "chore: x", False),
+    ("ruff exclude in a sub-table", {"pyproject.toml": PYPROJECT}, {"pyproject.toml": PYPROJECT + '\n[tool.ruff.format]\nexclude = ["*.pyi"]\n'}, "chore: x", False),
+    ("ruff exclude in a new pyproject.toml", {"a.txt": "a\n"}, {"pyproject.toml": '[tool.ruff]\nextend-exclude = [".github/hooks"]\n'}, "chore: x", False),
+    ("mypy exclude", {"pyproject.toml": PYPROJECT}, {"pyproject.toml": PYPROJECT + '\n[tool.mypy]\nexclude = ["build"]\n'}, "chore: x", False),
     # floors, bands, ceilings, coverage (#20)
     ("lowers a FLOOR_ constant", {"tests/parity.rs": "const FLOOR_AYANAMSHA: usize = 141;\n"}, {"tests/parity.rs": "const FLOOR_AYANAMSHA: usize = 100;\n"}, "test: x", True),
     ("lowers a TS minRows", {"src/a.test.ts": "const minRows = 50;\n"}, {"src/a.test.ts": "const minRows = 5;\n"}, "test: x", True),

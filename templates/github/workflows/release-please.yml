@@ -208,7 +208,8 @@ jobs:
   #   needs: release-please
   #   if: needs.release-please.outputs.release_created == 'true'
   #   runs-on: ubuntu-latest
-  #   environment: release          # required reviewer: Morgan
+  #   environment: release          # asks Morgan on a public repo; on a private
+  #                                 # one, merging the release PR publishes
   #   permissions:
   #     contents: read
   #     id-token: write             # OIDC trusted publishing

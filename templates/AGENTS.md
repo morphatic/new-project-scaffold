@@ -65,10 +65,10 @@ Source of truth: [morphatic/new-project-scaffold#9](https://github.com/morphatic
 - **Dependabot:** at most two PRs per ecosystem in a round: compatible updates, and breaking ones. Green patch/minor PRs auto-merge; a PR with a major in it waits for Morgan. Failing ones are consolidated into one or two PRs rather than fixed one by one. Hold a release until a Dependabot round is done.
 - **Actions are pinned to commit SHAs** with a `# vX.Y.Z` comment (`tools/pin_actions.py` in new-project-scaffold). The default `GITHUB_TOKEN` is read-only; jobs ask for more on the job.
 - **Never interpolate `${{ ... }}` into a `run:` script** (#9 requires it for user-controlled values; the templates apply it to every value, which is simpler to check). Pass values through `env:`.
-- **Release tags are protected by rulesets;** morphemeris production deploys and npm releases sit behind an approval environment.
+- **Release tags are protected by rulesets;** where the repo's plan allows it, production deploys and npm releases also wait on an approval environment. **On a private repo they don't:** GitHub offers required reviewers there only on Enterprise plans, so a job that names the environment runs straight away. Approving the release PR (or the promotion to `main`) is then the only gate, so review it as the release itself.
 - **GitHub security features:** turn on whatever is free (Dependabot alerts everywhere; secret scanning and push protection on public repos). Check the cost before enabling paid features on private repos.
 - **Nightly dependency audit:** a new advisory opens or updates an issue (`audit-nightly.yml`). It must not fail the required check on unrelated PRs, since that blocks the Dependabot PRs that would fix it. PRs that change dependencies still run the audit as a required check.
-- **Publish jobs:** no caches, a pinned npm, OIDC trusted publishing, an approval environment.
+- **Publish jobs:** no caches, a pinned npm, OIDC trusted publishing, an approval environment (on a private repo it asks nobody; see release tags above).
 - **pnpm only** (never npm), except `npm publish` inside OIDC publish workflows. Use tools on `PATH` rather than `npx`.
 - **Never silently swap a provisioned external service** (auth, payments, hosting, analytics, …) to work around a bug. The default diagnosis is "the call site is wrong". If a swap genuinely seems right, propose it and wait. Low-stakes transitive dependency swaps with no behavior change are fine, but say so in the PR.
 
