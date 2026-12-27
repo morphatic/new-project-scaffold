@@ -49,7 +49,7 @@ Source of truth: [morphatic/new-project-scaffold#9](https://github.com/morphatic
 
 - **Branching by project type:** libraries and packages are trunk-only on `main`; deployed apps use `main` + `develop`. This repo's model is in **This project** below.
 - **Never commit or push to `main` or `develop`.** Use `feat/`, `fix/`, `chore/`, `docs/`, `refactor/`, `test/`, `perf/`, `ci/`, `build/` branches. lefthook blocks both locally; branch protection blocks them on GitHub.
-- **Squash-merge every PR, except into `main` in a repo with `develop`.** There, `develop` → `main` promotions and release-please's PRs are **merge commits** (`gh pr merge <num> --merge`): a squashed promotion never becomes part of `develop`'s history, so the next one conflicts. Rulesets enforce the method per branch. release-please reads each squashed PR's title and body: give them real care.
+- **Squash-merge every PR, except into `main` in a repo with `develop`.** There, `develop` → `main` promotions and release-please's PRs are **merge commits** (`gh pr merge <num> --merge`): a squashed promotion never becomes part of `develop`'s history, so the next one conflicts. Rulesets enforce the method per branch. After a promotion, merge its release PR before anything else goes into `develop`: release-please skips changes merged in between. release-please reads each squashed PR's title and body: give them real care.
 - **Conventional Commits**, enforced by the commit-msg hook. Pick the semver marker (including `!`) yourself and state why in one line. Make small commits at each green TDD step.
 - **Never use `--admin` or otherwise bypass branch protection.**
 - **CI costs money:**

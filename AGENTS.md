@@ -34,5 +34,6 @@ There is no test suite here (bash script + markdown/YAML templates). The equival
 - After changing the scaffold's git gates (`templates/github/hooks/test-tamper.py`, `dod-evidence.py`), run `python3 tools/check_lefthook_gates.py`. Before tightening `test-tamper`, measure its false-positive rate on real history (run it per commit with `--range <sha>^..<sha>` over the last ~60 commits of swephrs, armilla and astrologica); a gate that cries wolf gets bypassed.
 - After changing `tools/prune_cargo_targets.py`, run `python3 tools/check_prune_cargo_targets.py` (Windows, needs cargo), then the script itself with `--dry-run`.
 - After changing `templates/github/setup-github.sh`, run `bash tools/check_setup_github.sh` (a stub `gh`; nothing reaches GitHub).
+- After changing the guard step in `templates/github/workflows/release-please.yml`, run `bash tools/check_release_guard.sh`.
 - After changing `tools/pin_actions.py`, run `python3 tools/check_pin_actions.py`. After changing `tools/standards_sync.py`, the manifest or any synced template, run `bash tools/check_standards_sync.sh`; it also spell-checks the synced files with the dictionary projects receive. A word only one synced file uses goes in that file's `cspell:ignore` comment, not in the shared dictionary.
 - Workflow YAML changes should be validated with `gh workflow view` after push, or at minimum a YAML parse.

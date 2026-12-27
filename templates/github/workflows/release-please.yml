@@ -1,3 +1,4 @@
+# cspell:ignore startswith
 name: Release Please
 
 # Reads Conventional Commits on the default branch and opens/updates a
@@ -74,6 +75,12 @@ jobs:
       # `0.0.0` is skipped: it is the manifest's starting value before the
       # first release, so it never has a tag. A first release that silently
       # no-ops is still caught, because its manifest then says e.g. 0.1.0.
+      #
+      # It also catches changes release-please skipped. It walks main by commit
+      # date and stops at the last release, so a commit merged to develop
+      # before that release but promoted after it is left out of the changelog
+      # and the version bump (morphatic/new-project-scaffold#56). Only a
+      # two-tier repo can get there.
       #
       # This job has no checkout, so everything goes through the API, with
       # the repository named explicitly. Values reach the script only
@@ -164,7 +171,32 @@ jobs:
             esac
           }
 
+          # skipped_since <path> <tag>: the feat, fix, perf, revert and breaking
+          # commits on main that the tag doesn't contain but that are older than
+          # it, and that no open release PR lists.
+          skipped_since() {
+            local date sha subject
+            date=$(gh api "repos/${REPO}/commits/$2" --jq .commit.committer.date | tr -d '\r')
+            gh api --paginate "repos/${REPO}/compare/$2...${GITHUB_SHA}?per_page=100" \
+              | jq -r --arg date "$date" '.commits[]
+                  | (.commit.message | split("\n")[0]) as $subject
+                  | select((.parents | length) == 1 and .commit.committer.date <= $date
+                      and ($subject | test("^((feat|fix|perf|revert)(\\([^)]*\\))?!?|[a-z]+(\\([^)]*\\))?!): ")))
+                  | "\(.sha) \($subject)"' | tr -d '\r' \
+              | while read -r sha subject; do
+                  if [ "$1" != "." ] && ! gh api "repos/${REPO}/commits/${sha}" --jq '.files[].filename' | grep "^$1/" >/dev/null; then
+                    continue
+                  fi
+                  # The changelog drops the type and the PR number.
+                  description=$(sed -E 's/^[^:]*: //; s/ \(#[0-9]+\)$//' <<< "$subject")
+                  grep -F -- "$description" <<< "$release_prs" >/dev/null || echo "$subject"
+                done
+          }
+          release_prs=$(gh pr list --repo "$REPO" --state open --json headRefName,body \
+            --jq '.[] | select(.headRefName | startswith("release-please--")) | .body')
+
           missing=0
+          skipped=""
           while IFS=$'\x1f' read -r path version rtype with_comp v sep comp skip; do
             if [ "$skip" != "-" ]; then
               echo "::notice::${path} ${version}: ${skip} is set, so release-please creates no tag; not checked."
@@ -182,6 +214,7 @@ jobs:
             fi
             if tag_exists "$expected"; then
               echo "Verified ${expected} is tagged."
+              skipped+=$(skipped_since "$path" "$expected")$'\n'
             else
               echo "::error::${path} records ${version}, but tag ${expected} does not exist."
               missing=1
@@ -199,6 +232,26 @@ jobs:
             echo "with no '<details><summary>name: X.Y.Z</summary>' wrapper. To recover:"
             echo "restore the body to the generated form, then re-run this workflow"
             echo "(or push an empty commit to main)."
+            exit 1
+          fi
+
+          # One line per change: two packages can skip the same one.
+          skipped=$(awk 'NF && !seen[$0]++' <<< "$skipped")
+          if [ -n "$skipped" ]; then
+            echo "::error::release-please skipped changes that were merged to develop before the last release but promoted after it."
+            sed 's/^/  /' <<< "$skipped"
+            echo ""
+            echo "They are on main, but not in the changelog or the version bump. To add"
+            echo "them, edit the body of the merged promotion PR to end with this block,"
+            echo "one line per change, then re-run this workflow:"
+            echo ""
+            echo "BEGIN_COMMIT_OVERRIDE"
+            echo "$skipped"
+            echo "END_COMMIT_OVERRIDE"
+            echo ""
+            echo "With several packages, the block counts for every package the promotion"
+            echo "touched, so check each release PR. To avoid this, merge the release PR"
+            echo "before anything else goes into develop."
             exit 1
           fi
 
