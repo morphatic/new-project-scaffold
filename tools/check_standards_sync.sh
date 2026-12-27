@@ -100,6 +100,22 @@ import json; p="cspell.json"; d=json.load(open(p)); d["words"]=[w for w in d["wo
 EOF
 out=$(S apply . 2>&1); grep -q "merged   cspell.json" <<<"$out"; ok "cspell words merged" $? 0
 
+# Words that differ only in case keep the project's order (#72). Eight pairs, so
+# an order that depends on the run can't come out right by luck.
+python3 - <<'EOF'
+import json; p="cspell.json"; d=json.load(open(p))
+pairs=[w for i in range(8) for w in ((f"zz{i}a", f"ZZ{i}A") if i % 2 else (f"ZZ{i}A", f"zz{i}a"))]
+d["words"]=[w for w in d["words"] if w.lower()!="worktree"]+pairs
+json.dump(d,open(p,"w"),indent=2); json.dump(pairs,open("../pairs.json","w"))
+EOF
+S apply . >/dev/null 2>&1
+python3 - <<'EOF'
+import json; w=json.load(open("cspell.json"))["words"]
+assert "worktree" in map(str.lower, w)
+assert [x for x in w if x[:2].lower()=="zz"]==json.load(open("../pairs.json"))
+EOF
+ok "merging words keeps the order of case variants" $? 0
+
 echo "9.0.0" > plinth/STANDARDS_VERSION
 S apply . >/dev/null 2>&1; ok "apply refuses when project is newer" $? 2
 
@@ -128,6 +144,12 @@ if command -v markdownlint >/dev/null 2>&1; then
 else
   echo "skip markdownlint (not on PATH)"
 fi
+
+# The spec commands are installed twice: at user level by install.sh and in each
+# project by a sync. The copies must be the same (#75).
+for f in "$WT"/templates/claude/commands/*.md; do
+  cmp -s "$f" "$WT/user/commands/$(basename "$f")"; ok "user/commands/$(basename "$f") matches its template" $? 0
+done
 
 cd .. && mkdir notrepo && S check notrepo >/dev/null 2>&1; ok "non-repo -> exit 2" $? 2
 
