@@ -1,4 +1,4 @@
-# cspell:ignore endswith slurpfile startswith
+# cspell:ignore endswith mktemp slurpfile startswith
 name: Release Please
 
 # Reads Conventional Commits on `main` and opens/updates a
