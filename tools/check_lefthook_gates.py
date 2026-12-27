@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TAMPER = ROOT / "templates" / "github" / "hooks" / "test-tamper.py"
 DOD = ROOT / "templates" / "github" / "hooks" / "dod-evidence.py"
 PUSH = ROOT / "templates" / "github" / "hooks" / "no-push-to-protected.sh"
+LEFTHOOK = shutil.which("lefthook") or sys.exit("lefthook not found: pnpm add -g lefthook")
 
 
 sys.dont_write_bytecode = True  # new-project copies templates/github whole, __pycache__ included
@@ -262,10 +264,21 @@ PUSH_CASES: list[tuple[str, str, list[str], bool]] = [
 ]
 
 
-def check_push(case: tuple[str, str, list[str], bool]) -> str | None:
-    name, branch, args, refused = case
-    d = repo({"a.txt": "a\n"})
-    remote, hooks = d / ".git" / "remote.git", d / ".git" / "gate"
+# Pushes go through lefthook with the shipped lefthook.yml: it skips a pre-push
+# command when the checked-out branch has nothing left to push, so each case
+# also runs with that branch already on the remote.
+PUSH_RUNS = [(case, pushed) for case in PUSH_CASES for pushed in (False, True) if not pushed or case[1] in ("feat/x", "main")]
+
+
+def check_push(run: tuple[tuple[str, str, list[str], bool], bool]) -> str | None:
+    (name, branch, args, refused), pushed = run
+    files = {p.relative_to(ROOT / "templates" / "github").as_posix(): p for p in PUSH.parent.iterdir() if p.is_file()}
+    d = repo({
+        "a.txt": "a\n",
+        "lefthook.yml": (ROOT / "templates" / "lefthook.yml").read_text(encoding="utf-8"),
+        **{f".github/{rel}": p.read_text(encoding="utf-8") for rel, p in files.items()},
+    })
+    remote = d / ".git" / "remote.git"
     sh(d, "git", "init", "-q", "--bare", "-b", "trunk", str(remote))
     sh(d, "git", "remote", "add", "origin", str(remote))
     sh(d, "git", "push", "-q", "origin", "main", "main:develop", "--no-verify")
@@ -274,23 +287,28 @@ def check_push(case: tuple[str, str, list[str], bool]) -> str | None:
     for b in ("develop", "master", "feat/x"):
         sh(d, "git", "branch", b)
     sh(d, "git", "switch", "-q", branch)
-    hooks.mkdir()
-    (hooks / "pre-push").write_bytes(PUSH.read_bytes())
-    (hooks / "pre-push").chmod(0o755)
-    p = subprocess.run(["git", "-c", f"core.hooksPath={hooks.as_posix()}", "push", *args], cwd=d, capture_output=True, text=True)
+    if pushed and branch == "main":
+        sh(d, "git", "reset", "-q", "--hard", "origin/main")
+        sh(d, "git", "branch", "-q", "-u", "origin/main")
+    elif pushed:
+        sh(d, "git", "push", "-q", "-u", "origin", "feat/x", "--no-verify")
+    sh(d, LEFTHOOK, "install")
+    p = subprocess.run(["git", "push", *args], cwd=d, capture_output=True, text=True, encoding="utf-8")
+    out = p.stdout + p.stderr
     # A push that fails for another reason is a failure either way.
-    if (p.returncode != 0) != refused or ("Refusing push" in p.stderr) != refused:
-        return f"no-push-to-protected: {name}: expected {'REFUSE' if refused else 'ALLOW'}, rc={p.returncode}: {p.stderr.strip()[:200]}"
+    if (p.returncode != 0) != refused or ("Refusing push" in out) != refused:
+        state = "already on the remote" if pushed else "not pushed yet"
+        return f"no-push-to-protected: {name} ({state}): expected {'REFUSE' if refused else 'ALLOW'}, rc={p.returncode}: {out.strip()[-300:]}"
     return None
 
 
 def check_push_wiring() -> list[str]:
-    """Without `use_stdin` lefthook hands the hook an empty stdin, and it sees no destination."""
+    """This repo's own lefthook.yml needs the settings the push cases test in the template's."""
     out = []
     for name in ("lefthook.yml", "templates/lefthook.yml"):
         block = re.search(r"^    no-push-to-protected:\n((?:      .*\n)+)", (ROOT / name).read_text(encoding="utf-8"), re.M)
-        if not block or "use_stdin: true" not in block[1]:
-            out.append(f"{name}: no-push-to-protected needs `use_stdin: true`")
+        if not block or not all(x in block[1] for x in ("use_stdin: true", "files: git ls-files lefthook.yml", "{files}")):
+            out.append(f"{name}: no-push-to-protected needs `use_stdin: true`, and `files:` with `{{files}}` in `run`")
     if (ROOT / ".github/hooks/no-push-to-protected.sh").read_bytes() != PUSH.read_bytes():
         out.append(".github/hooks/no-push-to-protected.sh differs from the template")
     return out
@@ -324,7 +342,7 @@ def check_dod(case: tuple[str, str, bool]) -> str | None:
 
 # Each case has its own repo and spends its time in git, so they run side by side.
 with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
-    results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES), *pool.map(check_push, PUSH_CASES), *map(check_modules, MODULE_CASES)]
+    results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES), *pool.map(check_push, PUSH_RUNS), *map(check_modules, MODULE_CASES)]
 failures: list[str] = [r for r in results if r] + check_push_wiring()
 
 # --all audits the whole file, including the old box.
@@ -345,7 +363,7 @@ subprocess.run(["git", "merge", "--no-commit", "--no-ff", "main"], cwd=d, captur
 if tamper(d, "Merge branch 'main' into feat") != 0:
     failures.append("test-tamper: merging main into a branch: expected ALLOW")
 
-total = len(CASES) + len(DOD_CASES) + len(MODULE_CASES) + len(PUSH_CASES) + 3 + 2
+total = len(CASES) + len(DOD_CASES) + len(MODULE_CASES) + len(PUSH_RUNS) + 3 + 2
 if failures:
     print("\n".join(failures))
     print(f"FAIL: {len(failures)} of {total}")

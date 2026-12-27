@@ -4,8 +4,9 @@
 #
 # Reads git's pre-push lines on stdin ("<local ref> <local sha> <remote ref>
 # <remote sha>"), so `git push origin HEAD:main` from a feature branch is
-# refused too. Needs `use_stdin: true` in lefthook.yml: without it stdin is
-# empty and only the checked-out branch is looked at. GitHub's branch protection
+# refused too. lefthook.yml must set `use_stdin: true` (without it stdin is empty
+# and only the checked-out branch is looked at) and the `files` line (without it
+# lefthook skips this hook once the branch is pushed). GitHub's branch protection
 # is the second line, but not for an account its ruleset lets through.
 #
 # Creating a protected branch the remote doesn't have yet is allowed: that is a
