@@ -23,6 +23,26 @@ version: 2
 # github-actions: workflows pin actions to commit SHAs with a `# vX.Y.Z`
 # comment; Dependabot updates the SHA and the comment together.
 
+# Private git dependencies (a crate pulled from a private GitHub repo): the
+# updater resolves the whole dependency graph, so without access to that repo
+# every run fails and proposes nothing. No PR or issue says so, only a failed
+# "Dependabot Updates" run in the Actions tab. To give it access:
+#   1. Uncomment `registries` here and the two marked keys in the cargo block.
+#   2. Store a read-only token in the *Dependabot* secret store (Actions
+#      secrets are not visible to the updater):
+#        gh secret set PRIVATE_DEPS_TOKEN --app dependabot
+#      One token covers every private repo the graph needs, transitive ones
+#      included, so it must be able to read them all.
+#   3. List each private crate under `ignore`. Now that Dependabot can read
+#      the repos it could propose their new tags, and a breaking 0.x bump
+#      counts as "minor", which auto-merges.
+# registries:
+#   private-git:
+#     type: git
+#     url: https://github.com
+#     username: x-access-token
+#     password: ${{secrets.PRIVATE_DEPS_TOKEN}}
+
 updates:
   - package-ecosystem: github-actions
     directory: /
@@ -75,6 +95,11 @@ updates:
   # cargo scans the workspace root; picks up every crate via [workspace].members.
   # - package-ecosystem: cargo
   #   directory: /
+  #   # Private git dependencies only (see `registries` above):
+  #   # registries:
+  #   #   - private-git
+  #   # ignore:
+  #   #   - dependency-name: my-private-crate
   #   schedule:
   #     interval: monthly
   #   cooldown:

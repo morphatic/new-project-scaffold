@@ -11,9 +11,11 @@ refuses it. Run after changing either script:
 # cspell:ignore untick muls backticked pytestmark vitest addopts naddopts regen AYANAMSHA ephe sepl
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,6 +62,27 @@ def tamper(d: Path, message: str = "test: change") -> int:
 
 TS_BASE = "describe('a', () => {\n  it('adds', () => { expect(add(1, 2)).toBe(3); });\n  it('subs', () => { expect(sub(3, 1)).toBe(2); });\n});\n"
 RS_BASE = "#[cfg(test)]\nmod tests {\n    const TOL: f64 = 1e-9;\n    #[test]\n    fn sun_longitude() { assert!((x() - 1.0).abs() < 1e-9); }\n}\n"
+# Domain code on both sides of a src/ test module; the raw string holds a
+# `}` in column 0 that must not end the module early.
+RS_SRC = """const ASPECTS: &[Aspect] = &[Aspect { orb: 8.0 }];
+fn check(n: usize) { assert!(n >= 100); }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    const JSON: &str = r#"{
+}
+"#;
+    #[test]
+    fn t() {
+        assert!((x() - 1.0).abs() < 1e-9);
+        assert!(count() >= 100);
+        assert_relative_eq!(x(), 1.0, epsilon = 1e-9);
+    }
+}
+
+fn after(orb: f64) { draw(Aspect { orb: 6.0 }); }
+"""
 PY_BASE = "import pytest\n\n\ndef test_a():\n    assert f() == pytest.approx(1.0, abs=1e-9)\n"
 
 # (name, base files, staged change, commit message, expect refused?)
@@ -114,6 +137,18 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("edits a binary fixture", {"tests/data/ephe/sepl_18.se1": "SE\x00\x01\x02data"}, {"tests/data/ephe/sepl_18.se1": "SE\x00\x01\x03data"}, "test: x", True),
     ("edits an unknown-extension fixture", {"tests/fixtures/a.custom": "1\n"}, {"tests/fixtures/a.custom": "2\n"}, "test: x", True),
     ("Rust src orb with tolerance-free change", {"src/lib.rs": "pub fn f() -> u8 { 1 }\n"}, {"src/lib.rs": "pub fn f() -> u8 { 2 }\n"}, "fix: x", False),
+    # Rust unit tests inside src/ (#37)
+    ("src/ test module: assertion bound raised", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("< 1e-9", "< 1e-1")}, "test: x", True),
+    ("src/ test module: assertion floor lowered", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("count() >= 100", "count() >= 1")}, "test: x", True),
+    ("src/ test module: epsilon widened", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("epsilon = 1e-9", "epsilon = 1e-1")}, "test: x", True),
+    ("src/ test module: found when lines above it move", {"src/a.rs": RS_SRC}, {"src/a.rs": "// one\n// two\n" * 10 + RS_SRC.replace("epsilon = 1e-9", "epsilon = 1e-1")}, "test: x", True),
+    ("src/ test module: found in a renamed file", {"src/a.rs": RS_SRC}, {"src/a.rs": None, "src/b.rs": RS_SRC.replace("epsilon = 1e-9", "epsilon = 1e-1")}, "test: x", True),
+    ("src/ test module under cfg(all(test, ...))", {"src/a.rs": RS_SRC.replace("cfg(test)", 'cfg(all(test, feature = "x"))')}, {"src/a.rs": RS_SRC.replace("cfg(test)", 'cfg(all(test, feature = "x"))').replace("epsilon = 1e-9", "epsilon = 1e-1")}, "test: x", True),
+    ("src/ test module: tightening is fine", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("1e-9", "1e-12").replace("count() >= 100", "count() >= 200")}, "test: x", False),
+    ("orb above a src/ test module is domain data", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("orb: 8.0", "orb: 9.0")}, "feat: x", False),
+    ("assert above a src/ test module is domain code", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("n >= 100", "n >= 10")}, "feat: x", False),
+    ("orb below a src/ test module is domain data", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("orb: 6.0", "orb: 7.0")}, "feat: x", False),
+    ("cfg(test) on a fn doesn't open a module", {"src/a.rs": "#[cfg(test)]\nfn h() {}\nmod m {\n    fn f() { g(Aspect { orb: 8.0 }); }\n}\n"}, {"src/a.rs": "#[cfg(test)]\nfn h() {}\nmod m {\n    fn f() { g(Aspect { orb: 9.0 }); }\n}\n"}, "feat: x", False),
     # allowed
     ("trailer explains it", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "it.skip('subs'")}, "test: x\n\nTest-Change: flaky upstream, tracked in #12\n", False),
     ("inline legacy marker", {"src/a.test.ts": TS_BASE}, {"src/a.test.ts": TS_BASE.replace("it('subs'", "// tdd-guard: allow-skip (tracked in #3)\n  it.skip('subs'").replace("it.skip('subs', () => { expect(sub(3, 1)).toBe(2); });", "it.skip('subs', () => { expect(sub(3, 1)).toBe(2); }); // tdd-guard: allow-skip")}, "test: x", False),
@@ -154,20 +189,31 @@ DOD_CASES: list[tuple[str, str, bool]] = [
     ("tick outside DoD is ignored", DOD_BASE.replace("# Spec\n", "# Spec\n\n## Todo\n\n- [x] whatever\n"), False),
 ]
 
-failures: list[str] = []
-for name, base, change, msg, refused in CASES:
+
+def check_tamper(case: tuple[str, dict, dict, str, bool]) -> str | None:
+    name, base, change, msg, refused = case
     d = repo(base)
     stage(d, change)
     rc = tamper(d, msg)
     if (rc == 1) != refused:
-        failures.append(f"test-tamper: {name}: expected {'REFUSE' if refused else 'ALLOW'}, rc={rc}")
+        return f"test-tamper: {name}: expected {'REFUSE' if refused else 'ALLOW'}, rc={rc}"
+    return None
 
-for name, text, refused in DOD_CASES:
+
+def check_dod(case: tuple[str, str, bool]) -> str | None:
+    name, text, refused = case
     d = repo({"plinth/specs/a.nlspec.md": DOD_BASE})
     stage(d, {"plinth/specs/a.nlspec.md": text})
     rc = subprocess.run([sys.executable, str(DOD), "plinth/specs/a.nlspec.md"], cwd=d, capture_output=True).returncode
     if (rc == 1) != refused:
-        failures.append(f"dod-evidence: {name}: expected {'REFUSE' if refused else 'ALLOW'}, rc={rc}")
+        return f"dod-evidence: {name}: expected {'REFUSE' if refused else 'ALLOW'}, rc={rc}"
+    return None
+
+
+# Each case has its own repo and spends its time in git, so they run side by side.
+with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+    results = [*pool.map(check_tamper, CASES), *pool.map(check_dod, DOD_CASES)]
+failures: list[str] = [r for r in results if r]
 
 # --all audits the whole file, including the old box.
 d = repo({"plinth/specs/a.nlspec.md": DOD_BASE})
