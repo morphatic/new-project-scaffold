@@ -219,7 +219,7 @@ fi
 # --- generate AGENTS.md, CLAUDE.md and plinth/README.md -------------------
 
 if [[ "$WITH_STAGING" == "yes" ]]; then
-  BRANCH_MODEL_DESC="two-tier (\`main\` + \`develop\`). Feature branches merge into \`develop\`; \`develop\` merges into \`main\` for release."
+  BRANCH_MODEL_DESC="two-tier (\`main\` + \`develop\`). Feature branches merge into \`develop\`; \`develop\` merges into \`main\` for release, with a merge commit (never a squash)."
   PROTECTED_BRANCHES="\`main\` and \`develop\`"
   DEFAULT_TARGET="develop"
   SETUP_FLAG=""
@@ -254,7 +254,7 @@ Branching model: $BRANCH_MODEL_DESC
 - Protected branches: $PROTECTED_BRANCHES (lefthook blocks commits and pushes from them; branch protection blocks them on GitHub).
 - Open PRs against \`$DEFAULT_TARGET\`: \`gh pr create --base $DEFAULT_TARGET --fill\`.
 - Commit message format: see \`.gitmessage\` (Conventional Commits, enforced by the commit-msg hook).
-- The first time the repo is pushed to GitHub, run \`bash .github/setup-github.sh$SETUP_FLAG\` to apply branch protection, squash-only merges, labels and default-branch settings.
+- The first time the repo is pushed to GitHub, run \`bash .github/setup-github.sh$SETUP_FLAG\` to apply branch protection, merge methods, labels and default-branch settings.
 
 ### Testing
 

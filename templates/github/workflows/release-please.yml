@@ -5,7 +5,9 @@ name: Release Please
 # tags the release and (optionally) publishes artifacts.
 #
 # Two-tier repos: this runs on `main` only — `develop` → `main` merges
-# are what drive releases. Trunk-only repos: same, just on `main`.
+# are what drive releases. Promotions are merge commits, so it reads the
+# squashed feature commits that came with them, not the promotion's title.
+# Trunk-only repos: same, just on `main`.
 #
 # Setup: create a fine-grained PAT scoped to this repo (Contents + Pull
 # requests: read/write) and store it as the RELEASE_PLEASE_TOKEN secret. A
@@ -42,6 +44,9 @@ jobs:
         id: release
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          # Without this the action uses the repo's default branch: in a
+          # two-tier repo that is develop, so the release PR would target it.
+          target-branch: main
           # Config + manifest live alongside this workflow.
           # Edit .github/release-please-config.json to change the release type
           # (default: "simple" — no language-specific packaging step).
