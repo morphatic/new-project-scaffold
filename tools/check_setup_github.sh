@@ -103,6 +103,10 @@ for b in main develop; do
   ok "two-tier: $b's classic protection goes after its ruleset is in" \
     "$(grep -nE "Protect $b|DELETE .*branches/$b/protection" "$WORK/two-tier/log" | sed -E 's/.*(POST|DELETE).*/\1/' | tr '\n' ' ')" "POST DELETE "
 done
+for s in two-tier trunk; do
+  ok "$s: a squash commit takes the PR's title, and its commits' messages (#65)" \
+    "$(calls $s '^api --method PATCH repos/o/r -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=COMMIT_MESSAGES ')" 1
+done
 ok "two-tier: no classic protection written" "$(calls two-tier 'PUT .*/protection')" 0
 ok "dry run: nothing sent" "$(rc two-tier-dry) $(wc -l < "$WORK/two-tier-dry/log" | tr -d ' ')" "0 0"
 ok "existing rulesets are replaced in place" "$(calls existing 'PUT repos/o/r/rulesets/[78] ') $(calls existing 'POST .*"target":"branch"')" "2 0"
