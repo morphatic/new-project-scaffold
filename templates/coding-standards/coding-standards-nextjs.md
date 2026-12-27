@@ -111,3 +111,5 @@ Add `images.remotePatterns` for any off-origin images. Resist adding more option
 - Server Actions for internal mutations, Route Handlers for external-facing APIs.
 - `typedRoutes` on by default.
 - Explicit caching intent on every `fetch` (no relying on defaults).
+
+<!-- cspell:ignore footguns prerender -->

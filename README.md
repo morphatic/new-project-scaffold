@@ -137,7 +137,7 @@ Next:
 - **Conventional Commits.** Commit-msg hook enforces `<type>[(<scope>)][!]: <description>`. Types: feat, fix, chore, docs, refactor, test, perf, build, ci, style, revert.
 - **Never push from a protected branch.** Pre-push hook blocks this locally; GitHub branch protection catches the server-side case.
 - **Squash-merge only, auto-delete on merge.** Set by `setup-github.sh`.
-- **Supply chain (standards v1).** Every action is pinned to a commit SHA with a `# vX.Y.Z` comment, which Dependabot keeps current. `new-project` moves the pins at scaffold time to the newest release that is at least 3 days old **within each action's current major** (`tools/pin_actions.py --same-major`), so a fresh repo doesn't open to a wall of bump PRs and never takes an unreviewed major. Major bumps happen in the quarterly review, which reads their release notes. The default `GITHUB_TOKEN` is read-only; jobs ask for more on the job. No `${{ }}` inside `run:` scripts; values go through `env:`. pnpm is never given `version:` in CI (it reads `packageManager`), and TypeScript bootstraps put `minimumReleaseAge: 4320` in `pnpm-workspace.yaml` (not `.npmrc`, which pnpm 11+ ignores for this setting), so pnpm never installs a release younger than 3 days.
+- **Supply chain (standards v1).** Every action is pinned to a commit SHA with a `# vX.Y.Z` comment, which Dependabot keeps current. `new-project` moves the pins at scaffold time to the newest release that is at least 3 days old **within each action's current major** (`tools/pin_actions.py --same-major`), so a fresh repo doesn't open to a wall of bump PRs and never takes an unreviewed major. A Rust version pin (`dtolnay/rust-toolchain@<sha> # 1.98.0`) stays on that Rust version. Major bumps happen in the quarterly review, which reads their release notes. The default `GITHUB_TOKEN` is read-only; jobs ask for more on the job. No `${{ }}` inside `run:` scripts; values go through `env:`. pnpm is never given `version:` in CI (it reads `packageManager`), and TypeScript bootstraps put `minimumReleaseAge: 4320` in `pnpm-workspace.yaml` (not `.npmrc`, which pnpm 11+ ignores for this setting), so pnpm never installs a release younger than 3 days.
 - **Wait for CI.** `gh pr checks --watch <num>`. Don't use `--admin` — `enforce_admins: true` on protected branches would reject it anyway.
 
 ---
@@ -363,6 +363,7 @@ The tdd-guard hook needs no per-project setup — it fires on any git repo.
     install_user_env.py        # settings merge, MCP pins, retirement (called by install.sh)
     check_merge_guard.py       # merge-guard regression checks
     check_tdd_guard.py         # tdd-guard regression checks
+    check_pin_actions.py       # pin_actions regression checks
     pin_actions.py             # pins `uses:` to SHAs of the newest release >= 3 days old
 
 ~/.claude/

@@ -160,3 +160,5 @@ Notebooks are for exploration. They are not a deployment artifact.
 - Parquet for intermediates; CSV only at the ingest edge.
 - `pickle` is banned for model persistence.
 - Transforms are pure and clock-free so they can be tested with tiny fixtures.
+
+<!-- cspell:ignore colab dagster dataframes datetimes dtype dtypes duckdb hyperparameters inplace iterrows itertuples marimo matplotlib mlflow nbstripout numpy onnx pandera plotly pushdown pyarrow pydantic pyspark scikit seaborn statsmodels unvalidated vectorizable ydata -->

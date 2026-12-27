@@ -192,3 +192,5 @@ Reach for these before rolling your own or picking from search results.
 - Curated Ruff `select` list over `ALL` — upgrade stability beats maximal coverage in a shared codebase.
 - 3.12 floor (managed-platform reality) with latest-stable development.
 - `pytest-bdd` over `behave` — shares pytest's fixtures, coverage, and plugins instead of running a parallel test stack.
+
+<!-- cspell:ignore addopts dataclass dataclasses docstrings fastapi filterwarnings furb greppable httpx isort noqa pandera pathlib polyfactory pydantic pydocstyle pythonic sqlalchemy stdlib structlog testpaths typer zoneinfo -->

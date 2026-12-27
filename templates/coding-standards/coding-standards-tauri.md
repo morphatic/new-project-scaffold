@@ -125,3 +125,5 @@ Reach for these from `tauri-apps/plugins-workspace` before rolling your own:
 5. **Listener leaks.** `listen(...)` without calling `UnlistenFn` on unmount. Under HMR or route changes, dozens of handlers fire per event.
 6. **Dev/prod path drift.** `devUrl` is Vite; prod is custom protocol. Anything depending on absolute URLs, `file://`, or localhost behaves differently. Use `convertFileSrc` and relative fetches.
 7. **Version mismatch.** `@tauri-apps/cli` 2.3 with Cargo `tauri` 2.1 produces confusing runtime errors. Pin and upgrade together.
+
+<!-- cspell:ignore mpsc sandboxed serde specta thiserror unlisten xcprivacy -->

@@ -113,3 +113,5 @@ Reach for these before rolling your own or picking from Google hits:
 - edition 2024 baseline.
 - `tracing` over `log`.
 - `jiff` over `chrono`.
+
+<!-- cspell:ignore chrono conv insta miri mockall newtype newtypes nextest proptest reqwest serde thiserror -->
