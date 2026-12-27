@@ -4,8 +4,9 @@
 #
 # Scaffolds a throwaway project with this checkout's new-project, then walks
 # the sync lifecycle: first sync keeps a project's own files, mark-synced
-# refuses until merged, AGENTS.md's project section survives sync, drift is restored, exec bits reach git, customized
-# review files are not drift, sync-skip parsing, cspell word merge, refusal
+# refuses until merged, AGENTS.md's project section survives sync, drift is
+# restored, exec bits reach git (also for hooks a sync didn't rewrite),
+# customized review files are not drift, sync-skip parsing, cspell word merge, refusal
 # when the project is newer, and non-repo handling.
 #
 #   bash tools/check_standards_sync.sh
@@ -66,6 +67,21 @@ S apply . >/dev/null 2>&1
 ok "hook restored on later sync" "$(tail -1 .github/hooks/conventional-commits.sh | grep -c drift)" 0
 mode=$(git ls-files -s .github/hooks/conventional-commits.sh | cut -c1-6)
 ok "hook recorded executable in git" "$mode" "100755"
+
+# A hook that is up to date but 100644 in git can't run on Linux/macOS (#34).
+hook_mode() { git ls-files -s ".github/hooks/$1" | cut -c1-6; }
+git add -A && git commit -qm "chore: synced" --no-verify
+git update-index --chmod=-x .github/hooks/no-commit-on-protected.sh .github/hooks/no-push-to-protected.sh .github/hooks/dod-evidence.py
+out=$(S check . 2>&1); ok "non-executable .sh hook -> behind" $? 1
+grep -q "not-executable .*no-commit-on-protected.sh" <<<"$out"; ok "non-executable hook named" $? 0
+grep -q "dod-evidence.py" <<<"$out"; ok ".py hook (run via python3) not reported" $? 1
+S apply . >/dev/null 2>&1
+ok "apply fixes a hook it didn't rewrite" "$(hook_mode no-commit-on-protected.sh) $(hook_mode no-push-to-protected.sh)" "100755 100755"
+ok "apply fixes .py hooks too" "$(hook_mode dod-evidence.py)" "100755"
+S check . >/dev/null; ok "current after the mode fix" $? 0
+git update-index --chmod=-x .github/hooks/no-commit-on-protected.sh
+S mark-synced . >/dev/null 2>&1; ok "mark-synced succeeds on a mode-only gap" $? 0
+ok "mark-synced fixes it as well" "$(hook_mode no-commit-on-protected.sh)" "100755"
 
 echo "  # local customization" >> lefthook.yml
 S check . >/dev/null; ok "customized review file alone is NOT behind" $? 0

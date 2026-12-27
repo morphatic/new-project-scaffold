@@ -369,7 +369,11 @@ fi
   # Record the executable bit in git explicitly: on Windows (core.filemode
   # false) chmod doesn't reach the index, and hooks committed as 100644 fail
   # with "permission denied" on Linux/macOS clones and in CI.
-  git update-index --chmod=+x -- .github/hooks/* .github/setup-github.sh 2>/dev/null || true
+  # One call per file: git drops the whole batch if any path is missing or
+  # untracked, as in a --force run that keeps a repo's own .github/ (#34).
+  for f in .github/hooks/*.sh .github/hooks/*.py .github/setup-github.sh; do
+    git update-index --chmod=+x -- "$f" 2>/dev/null || true
+  done
   git commit --quiet --no-verify -m "chore: initial project structure
 
 Scaffolded via new-project. Includes plinth/ with empty NLSpec tier

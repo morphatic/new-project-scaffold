@@ -21,7 +21,7 @@ Stop if the checkout is dirty or not on `main`: syncing from a feature branch wo
 python3 $SYNC check .
 ```
 
-It lists synced files that are `missing`, `behind`, or have a `review` change, plus `skipped` ones and any warnings. Exit 0 means up to date: close the issue (with Morgan's OK) and stop.
+It lists synced files that are `missing`, `behind`, `not-executable` (a git hook that can't run on Linux or macOS; `apply` fixes it) or have a `review` change, plus `skipped` ones and any warnings. Exit 0 means up to date: close the issue (with Morgan's OK) and stop.
 
 ## 2. Apply
 

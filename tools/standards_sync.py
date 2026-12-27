@@ -29,7 +29,14 @@ template it was last reconciled with; plinth/STANDARDS_VERSION records the
 standards version. A project opts a file out with a line
 `sync-skip: <project path>` in plinth/deviations.md.
 
-check        changes nothing. Exit 0 = current, 1 = behind, 2 = error. The
+Git hooks (`.github/hooks/*.sh`, `*.py`) must also be executable in git:
+lefthook runs the `.sh` ones directly, so a 100644 hook fails every commit on a
+Linux or macOS clone with "Permission denied". Windows ignores the bit and
+hides the problem (#34).
+
+check        changes nothing. Exit 0 = current, 1 = behind, 2 = error. An
+             up-to-date `.sh` hook without the executable bit is reported as
+             `not-executable` and counts as behind. The
              weekday digest runs it and files a `standards-sync` issue; it
              never changes a repo.
 apply        run from a thread opened IN the project (AGENTS.md § Cross-repo
@@ -40,7 +47,8 @@ apply        run from a thread opened IN the project (AGENTS.md § Cross-repo
              rules that belong in plinth/deviations.md). Updates the shared
              part of `head` files (AGENTS.md) and keeps the project section.
              Creates `create` files, merges cspell words, and prints the
-             `review` changes to merge. Does NOT stamp the version.
+             `review` changes to merge. Marks every tracked hook executable
+             in git, written by this run or not. Does NOT stamp the version.
 mark-synced  after the hand merge: records every template hash in
              plinth/standards.lock and writes plinth/STANDARDS_VERSION. Only
              then does `check` report the project as current.
@@ -167,6 +175,37 @@ def split_head(text: str) -> tuple[str, str] | None:
     return (text[: m.end()], text[m.end():]) if m else None
 
 
+def is_hook(rel: str) -> bool:
+    return "/hooks/" in "/" + rel and rel.endswith((".sh", ".py"))
+
+
+def index_modes(project: Path, paths: list[str]) -> dict[str, str]:
+    """{path: git index mode} for the tracked ones among `paths`."""
+    if not paths:
+        return {}
+    out = subprocess.run(["git", "-C", str(project), "ls-files", "-s", "-z", "--", *paths],
+                         capture_output=True, encoding="utf-8", check=True).stdout
+    return {path: meta.split()[0] for meta, path in (line.split("\t", 1) for line in out.split("\0") if line)}
+
+
+def mark_executable(project: Path, results: list[dict], written: list[str]) -> None:
+    """Set the executable bit, on disk and in git, on every hook that needs it."""
+    hooks = [r["path"] for r in results if is_hook(r["path"]) and r["state"] != "skipped" and (project / r["path"]).is_file()]
+    modes = index_modes(project, hooks)
+    todo = [p for p in hooks if p in written or modes.get(p) == "100644"]
+    if not todo:
+        return
+    for p in todo:  # no effect on Windows; elsewhere a later `git add` would undo the index bit without it
+        (project / p).chmod((project / p).stat().st_mode | 0o111)
+    done = subprocess.run(["git", "-C", str(project), "update-index", "--add", "--chmod=+x", "--", *todo],
+                          capture_output=True, encoding="utf-8", errors="replace")
+    if done.returncode:
+        raise SyncError(f"couldn't mark the hooks executable in git: {done.stderr.strip()}")
+    for p in todo:
+        if p not in written:
+            print(f"  chmod +x {p}")
+
+
 def evaluate(project: Path) -> tuple[list[dict], list[str]]:
     entries = load_manifest()
     lock = load_lock(project)
@@ -237,6 +276,13 @@ def evaluate(project: Path) -> tuple[list[dict], list[str]]:
                     tofile=f"standard now/{rel}", n=2))
                 state = "review" if r["diff"] else "current"
         results.append({**r, "state": state})
+    # .py hooks run through python3, so a missing bit there breaks nothing: apply
+    # sets it, but it isn't worth reporting a project as behind for.
+    shell_hooks = [r for r in results if r["state"] == "current" and is_hook(r["path"]) and r["path"].endswith(".sh")]
+    modes = index_modes(project, [r["path"] for r in shell_hooks])
+    for r in shell_hooks:
+        if modes.get(r["path"]) == "100644":
+            r["state"] = "not-executable"
     return results, warnings
 
 
@@ -249,7 +295,7 @@ def project_state(project: Path) -> tuple[str, str]:
 def cmd_check(project: Path, as_json: bool) -> int:
     results, warnings = evaluate(project)
     current, have = project_state(project)
-    behind = [r for r in results if r["state"] in ("missing", "behind", "review")]
+    behind = [r for r in results if r["state"] in ("missing", "behind", "review", "not-executable")]
     is_current = not behind and have == current
     if as_json:
         print(json.dumps({
@@ -282,7 +328,7 @@ def cmd_apply(project: Path) -> int:
         print(f"  ! {w}")
     print(f"Syncing {project.name} to standards {current} (scaffold {scaffold_commit()})"
           + (" — FIRST SYNC: differing files are not overwritten" if first_sync else ""))
-    executable: list[str] = []
+    written: list[str] = []
     to_merge: list[str] = []
     for r in results:
         dest = project / r["path"]
@@ -314,13 +360,8 @@ def cmd_apply(project: Path) -> int:
             print(f"  merged   {r['path']}: +{len(r['missing_words'])} words")
         else:
             continue
-        if dest.suffix in (".sh", ".py") and "/hooks/" in "/" + r["path"]:
-            executable.append(r["path"])
-    if executable:
-        # Windows can't set the bit on disk; record it in git so Linux/macOS
-        # clones (and CI) can run the hooks.
-        subprocess.run(["git", "-C", str(project), "update-index", "--add", "--chmod=+x", *executable],
-                       capture_output=True)
+        written.append(r["path"])
+    mark_executable(project, results, written)
     reviews = [r for r in results if r["state"] == "review"]
     if to_merge:
         print("\nMerge by hand. Shared rules come from the standard. In AGENTS.md, the project's")
@@ -353,6 +394,7 @@ def cmd_mark_synced(project: Path) -> int:
         for p in pending:
             print(f"  not yet merged: {p.relative_to(project).as_posix()}")
         raise SyncError("not marking synced: finish the items above first")
+    mark_executable(project, results, [])  # a hook merged by hand may lack the bit
     lock = {r["path"]: r["hash"] for r in results if "hash" in r}
     write(project / LOCK, json.dumps({"standards": current, "scaffold_commit": scaffold_commit(),
                                       "templates": lock}, indent=2, sort_keys=True) + "\n")
