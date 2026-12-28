@@ -173,6 +173,7 @@ ASK = [
     "pnpm changeset publish",
     "cargo release patch",
     "vercel --prod=true",
+    "vercel ./dist --prod",
     "npx convex --env-file .env deploy",
     "wrangler --config a.toml --env prod deploy",
     "gh api repos/o/r/releases --field=tag_name=v1",
@@ -320,6 +321,17 @@ APPROVING = [
     "I left a comment on the document, merge #48",
     "merge #48, don't wait for CodeRabbit",
     "Wait for CI, then merge #48",
+    "merge #48, and let me know when it's done",
+    "merge approved for #48",
+    "approve the merge of #48",
+    "go ahead with the merge of #48",
+    "I approve the merge",
+    "just merge #48",
+    "let's merge #48",
+    "merge this PR",
+    "merge PRs #47 and #48",
+    "merge #47 and 48",
+    "#48 is green, merge it",
 ]
 NOT_APPROVING = [
     "should we merge?",
@@ -357,6 +369,14 @@ NOT_APPROVING = [
     "The PR isn't what I asked for; redo it and ship it",
     "In flight: PR #48, CI green, ready to merge; needs Morgan's OK to merge.",
     "Next: get PR #48 reviewed, then merge it once Morgan approves.",
+    # another PR, named elsewhere in the phrase
+    "merge approved for #47",
+    "approve the merge of #47",
+    "go ahead with the merge of #47",
+    # held until he has looked
+    "merge #48, but let me look at it first",
+    "merge #48, but check with me first",
+    "merge #48 but ask me first",
     # exceptions and second thoughts
     "merge #47 and #48. Actually no, leave #48",
     "merge #48. Hold off, found a bug",
@@ -373,6 +393,21 @@ NOT_THE_MERGE = [
     "Should I merge #48, or do you want to look first?",
     "Should I leave #48 open and not merge it?",
     "Do you want to merge #48 yourself?",
+    "Merge #48, or wait for #47?",
+    "When CI passes, I'll ask you to approve merging #48. After it merges, I'll close #40.",
+    "I still need your approval to merge #48, but first I'll fix the failing test.",
+    "Should I fix the README? You can then approve merging #48.",
+]
+THE_MERGE = [
+    "Want me to merge #48 into develop?",
+    "Would you like me to merge PR #48?",
+    "Is #48 approved to merge once CI is green?",
+    "Is #48 OK to merge?",
+    "OK to merge #48?",
+    "May I update the branch and merge #48 once CI is green again?",
+    "I need your approval to merge #48.",
+    "Merge #48 once CI is green?",
+    "Approve merging #48 once CI is green.",
 ]
 # After Claude asked to merge #47 and #48, these leave #48 out.
 LEAVES_OUT = [
@@ -383,10 +418,14 @@ LEAVES_OUT = [
     "yes to all, #48 can wait",
     "merge both\n\n#48 needs a changelog line first",
     "yes, all good points. Rework the table first.",
+    "yes to both. Let me look at #48 first",
+    "merge both. #48 after I look at it",
 ]
 STOPS = ["not yet", "hang on", "actually wait", "no, stop", "cancel that", "never mind", "don't", "leave #48 open", "scratch that", "pause"]
 STRUCTURE: list[tuple[str, list[dict], str]] = [
     *((f"yes to {q!r}", [assistant(q), user("yes")], "ask") for q in NOT_THE_MERGE),
+    *((f"yes to {q!r}", [assistant(q), user("yes")], "allow") for q in THE_MERGE),
+    *((f"merge it, after {q!r}", [assistant(q.replace("48", "47")), user("merge it")], "ask") for q in THE_MERGE),
     *((f"asked for both, {said!r}", [assistant(ASKED_BOTH), user(said)], "ask") for said in LEAVES_OUT),
     *((f"stop typed later: {said!r}", [user("merge #48 when green"), queued(said)], "ask") for said in STOPS),
     ("yes to merging it", [assistant("#48 is green. Can I merge it?"), user("yes")], "allow"),
@@ -449,6 +488,8 @@ CALLS: list[tuple[str, str, dict, list[dict] | None, str | None]] = [
     ("T3 MCP merge with an approval", T3_TOOL, {"number": 48, "expectedHeadSha": "abc"}, approved, "allow"),
     ("T3 MCP merge of another PR", T3_TOOL, {"number": 49, "expectedHeadSha": "abc"}, approved, "ask"),
     ("GitHub MCP merge with an approval", "mcp__github__merge_pull_request", {"pullNumber": 48}, approved, "allow"),
+    ("T3 MCP merge in another repo", T3_TOOL, {"number": 48, "repository": "o/other"}, approved, "ask"),
+    ("T3 MCP merge in this repo", T3_TOOL, {"number": 48, "repository": "o/r"}, approved, "allow"),
     ("stacked MCP merge with an approval", T3_TOOL, {"number": 48, "stack": True, "expectedHeadSha": "abc"}, approved, "ask"),
     ("MCP merge without an approval", T3_TOOL, {"number": 48}, [user("look at #48")], "ask"),
     ("non-merge MCP tool", "mcp__t3-code__pull_request_read", {"number": 48}, approved, None),

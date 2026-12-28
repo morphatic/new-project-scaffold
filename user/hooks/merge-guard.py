@@ -445,6 +445,9 @@ def package_action(prog: str, args: list[str]) -> Action | None:
     return None
 
 
+VERCEL_READS = set("alias build certs dev dns domains env git help inspect link list logs ls open project projects pull teams whoami".split())
+
+
 def tool_action(prog: str, args: list[str], cwd: str | None, branch: str | None) -> Action | None:
     if prog == "gh":
         return gh_action(args)
@@ -459,7 +462,7 @@ def tool_action(prog: str, args: list[str], cwd: str | None, branch: str | None)
         return Action("publishes a package")
     if prog == "wrangler" and {"deploy", "publish"} & set(pos[:3]):
         return Action("deploys a Cloudflare Worker")
-    production = any(re.match(r"--prod(=|$)", a) for a in args) and pos[:1] in ([], ["deploy"], ["build"], ["redeploy"])
+    production = any(re.match(r"--prod(=|$)", a) for a in args) and not set(pos[:1]) & VERCEL_READS
     if prog == "vercel" and (production or "promote" in pos[:1] or re.search(r"--target[= ]production\b", " ".join(args))):
         return Action("deploys to Vercel production")
     if prog == "convex" and "deploy" in pos[:2]:
@@ -659,12 +662,12 @@ def latest_messages(transcript_path: str) -> list[Message]:
     return messages
 
 
-_PR = r"(?:pr\s*)?#\d+"
-_PRS = rf"{_PR}(?:(?:\s*,\s*(?:and\s+|then\s+)?|\s+(?:and|then)\s+|\s*&\s*)(?:merge\s+)?{_PR})*"
+_PR = r"(?:prs?\s*)?#\d+"
+_PRS = rf"{_PR}(?:(?:\s*,\s*(?:and\s+|then\s+)?|\s+(?:and|then)\s+|\s*&\s*)(?:merge\s+)?(?:prs?\s*)?#?\d+\b)*"
 COUNTS = {w: n for n, w in enumerate("two three four five six seven eight nine ten".split(), 2)} | {"both": 2}
 _COUNT = rf"(?:{'|'.join(COUNTS)}|\d)"
 _OBJECT = (
-    rf"(?:{_PRS}|(?:pr\s*)?\d+|it|this|that|them|these|those|both(?:\s+of\s+them|\s+prs)?"
+    rf"(?:{_PRS}|(?:pr\s*)?\d+|it|(?:this|that)(?:\s+pr|\s+one)?|them|these|those|both(?:\s+of\s+them|\s+prs)?"
     rf"|all(?:\s+of)?(?:\s+them|\s+these)?(?:\s+{_COUNT})?(?:\s+prs)?|the\s+(?:{_COUNT}\s+)?prs?)"
 )
 _END = (
@@ -676,7 +679,7 @@ APPROVE = re.compile(
     "|".join(
         (
             # "merge #48", "yes, merge both", "you can merge it", "then merge when green"
-            rf"(?:{_START}|\b(?:and|then|yes|yep|ok|okay|sure|great|thanks|please|pls|also|now|lgtm|approved|you\s+(?:can|may)|feel\s+free\s+to)\s+)"
+            rf"(?:{_START}|\b(?:and|then|yes|yep|ok|okay|sure|great|thanks|please|pls|also|now|lgtm|approved|just|let's|you\s+(?:can|may)|feel\s+free\s+to)\s+)"
             rf"(?:squash[-\s]?)?merge(?:\s+{_OBJECT})?{_END}",
             # "ok to merge", "#48 is good to merge", "you have my approval to merge"
             rf"(?:{_START}(?:{_PRS}\s+|it\s+)?(?:is\s+)?(?:ok|okay|good|fine|clear|cleared|safe|free|approved)"
@@ -684,11 +687,11 @@ APPROVE = re.compile(
             rf"\s+(?:to|for)\s+merge(?:\s+{_OBJECT})?{_END}",
             # "#48 merge approved", "merge of #48 is approved", "merge approved for both"
             rf"(?:{_PRS}\s+)?\bmerges?(?:\s+(?:of\s+)?{_OBJECT})?\s+(?:is\s+|are\s+)?(?:approved|ok|okay|ok'?d|good\s+to\s+go|a\s+go)\b"
-            rf"(?:\s+(?:for|on)\s+(?:both|all(?:\s+{_COUNT})?|them)\b)?",
+            rf"(?:\s+(?:for|on|of)\s+(?:{_PRS}|both\b|all(?:\s+{_COUNT})?\b|them\b))?",
             rf"{_PRS}\s+(?:is\s+|are\s+)?(?:approved|good\s+to\s+go)\b",
             # "go ahead with the merge", "approve the three PRs"
-            r"\bgo\s+ahead\s+with\s+(?:the|both|all)\s+(?:\w+\s+)?merges?\b",
-            rf"{_START}approved?\s+(?:the\s+)?(?:{_COUNT}\s+)?(?:prs|merges?|{_PRS})\b",
+            rf"\bgo\s+ahead\s+with\s+(?:the|both|all)\s+(?:\w+\s+)?merges?\b(?:\s+(?:for|of)\s+{_PRS})?",
+            rf"(?:{_START}|\bi\s+)approved?\s+(?:the\s+)?(?:{_COUNT}\s+)?(?:{_PRS}|prs|merges?)\b(?:\s+(?:for|of)\s+{_PRS})?",
             rf"(?:{_START}|\byes\s+)ship\s+it\b",
         )
     ),
@@ -705,7 +708,7 @@ UNDONE = re.compile(
 # Anywhere after it in the sentence.
 POSTPONED = re.compile(
     r"^\W*(?:but\s+)?not\b|\bnot\s+(?:now|until|before)\b|\b(?:unless|later|tomorrow|tonight|morning|evening|hours?|minutes?)\b"
-    r"|\b(?:after|once|when|if|until|as\s+soon\s+as)\s+i\b",
+    r"|\b(?:after|once|when|if|until|as\s+soon\s+as)\s+i\b|\blet\s+me\b(?!\s+know)|\b(?:check\s+with|ask|show)\s+me\b",
     re.I,
 )
 # Anywhere in what he wrote, these win over an approval.
@@ -722,7 +725,9 @@ NO_STOP = re.compile(
 )
 _SOME = r"((?:#\d+(?:\s*(?:,|and|or|&)\s*)?)+)"
 EXCEPT = re.compile(
-    rf"\b(?:leave|hold|skip|not|except|but|keep|without)\b[^.;,#\n]{{0,30}}{_SOME}|{_SOME}\s*(?:needs|isn't|is\s+not|can\s+wait)\b", re.I
+    rf"\b(?:leave|hold|skip|not|except|but|keep|without)\b[^.;,#\n]{{0,30}}{_SOME}|{_SOME}\s*(?:needs|isn't|is\s+not|can\s+wait)\b"
+    rf"|{_SOME}[^.;,\n]*\b(?:after|once|when)\s+i\b|\blet\s+me\b(?!\s+know)[^.;,\n]{{0,30}}{_SOME}",
+    re.I,
 )
 YES = re.compile(
     r"(?:thanks[\s,.!]*)?(?:(?:yes|yep|yeah|yup|sure|ok|okay|approved|agreed|go\s+ahead|do\s+it|please\s+do|sounds\s+good)[\s,.!]*)+"
@@ -736,10 +741,17 @@ YES_TO_ALL = re.compile(
 )
 # Claude asking for the merge itself, not for something around it.
 ASK = re.compile(
-    rf"(?:\b(?:can|may|shall|should|could)\s+i\s+(?:now\s+|also\s+|then\s+|go\s+ahead\s+and\s+)?|\b(?:ok|okay|approval|approve|permission)\s*(?:to|for)?:?\s+)"
-    rf"(?:squash[-\s]?)?merg(?:e|ing)\s+(?P<asked>{_OBJECT})(?![^?]*\bor\b[^?]*\?)",
+    r"(?:\b(?:can|may|shall|should|could)\s+i\s+|\b(?:want|like)\s+me\s+to\s+)(?:(?:now|also|then)\s+|[^?.,;]{0,60}\band\s+(?:then\s+)?)?"
+    rf"(?:squash[-\s]?)?merge\s+(?P<asked>{_OBJECT})(?![^?]*\b(?:or|tomorrow|later)\b[^?]*\?)"
+    rf"|\bis\s+(?P<ready>{_PRS}|it)\s+(?:ok|okay|approved|good|clear)\s+(?:to|for)\s+merge\b",
     re.I,
 )
+# "I need your approval to merge #48": a request only as a question, or if it is
+# wanted now ("When CI passes, I'll ask you to approve merging #48" isn't).
+NEED = re.compile(
+    rf"\b(?:ok|okay|approval|approve|permission|go-ahead)\s*(?:to|for)?:?\s+(?:squash[-\s]?)?merg(?:e|ing)\s+(?P<asked>{_OBJECT})", re.I
+)
+NEED_NOW = re.compile(r"\?$|^\W*approve\b|^(?!.*\b(?:i'll|i\s+will|then|later|first|(?:once|when|after)\s+(?:you|i|that)|will)\b).*\b(?:needs?|your)\b", re.I)
 ASK_ITEM = re.compile(rf"^\W*(?:\d+[.)]\s*)?(?:squash[-\s]?)?merge\s+(?P<asked>{_PRS})", re.I)
 
 
@@ -764,6 +776,11 @@ def numbers(text: str) -> set[str]:
     return found
 
 
+def listed(phrase: str) -> set[str]:
+    """The PRs a phrase of his or a question of Claude's names: "#47 and 48"."""
+    return numbers(phrase) | set(re.findall(r"\d+", phrase)) if "#" in phrase else set()
+
+
 def several(phrase: str, prs: set[str]) -> bool:
     """Whether "both", "all three" or "them" can stand for exactly these PRs."""
     word = re.search(rf"\b(?:{'|'.join(COUNTS)}|\d)\b", phrase, re.I)
@@ -780,14 +797,16 @@ def asked_prs(asked: str, items: bool) -> set[str]:
     prs: set[str] = set()
     before = ""
     for sentence in sentences(text):
-        found = [*ASK.finditer(sentence), *(ASK_ITEM.finditer(sentence) if items else ())]
-        for what in (m.group("asked") for m in found):
+        found = [m.group("asked") or m.group("ready") for m in ASK.finditer(sentence)]
+        found += [m.group("asked") for m in NEED.finditer(sentence) if NEED_NOW.search(sentence)]
+        found += [m.group("asked") for m in ASK_ITEM.finditer(sentence)] if items or re.fullmatch(r"[^?]*(?<!\bor)\?", sentence) and " or " not in sentence else []
+        for what in found:
             nearest = [numbers(sentence), numbers(before), numbers(text)]
             if PLURAL.search(what):
-                prs |= numbers(what) or next((n for n in nearest if several(what, n)), set())
+                prs |= listed(what) or next((n for n in nearest if several(what, n)), set())
             else:  # "Can I merge it?"
-                prs |= numbers(what) or next((n for n in nearest if n), set())
-                if not numbers(what) and len(next((n for n in nearest if n), ())) > 1:
+                prs |= listed(what) or next((n for n in nearest if n), set())
+                if not listed(what) and len(next((n for n in nearest if n), ())) > 1:
                     return set()  # which one?
         before = sentence
     return prs
@@ -818,12 +837,13 @@ def approval_in(message: Message) -> Approval | None:
             clause = re.split(r"[,:;(—–]|\s-\s", sentence[: m.start()])[-1]
             if UNDONE.search(clause) or POSTPONED.search(sentence[m.end() :]):
                 continue
-            named = numbers(phrase) | set(re.findall(r"\bmerge\s+(?:pr\s*)?(\d+)\b", phrase, re.I))
+            named = listed(phrase) | set(re.findall(r"\bmerge\s+(?:pr\s*)?(\d+)\b", phrase, re.I))
             if named:
                 prs |= named
             elif not PLURAL.search(phrase):
-                prs |= asked
-                any_one = any_one or not asked
+                before = numbers(sentence[: m.start()])  # "#48 is green, merge it"
+                prs |= asked or (before if len(before) == 1 else set())
+                any_one = any_one or not (asked or numbers(sentence))
             elif re.search(_COUNT, phrase, re.I):  # "both", "all three"
                 everything = numbers(plain(message.asked[-LONG:])) if "merge" in phrase.lower() else set()
                 prs |= next((n for n in (asked, everything) if several(phrase, n)), set())
@@ -917,7 +937,8 @@ def mcp_merge(tool_input: dict) -> Action:
     number = next((tool_input[k] for k in ("number", "pullNumber", "pull_number") if tool_input.get(k)), None)
     if number is None and (m := re.search(r"/pull/(\d+)", str(tool_input.get("url") or ""))):
         number = m.group(1)
-    return Action("merges a pull request with an MCP tool", merge=True, pr=str(number) if number else UNKNOWN)
+    repo = str(tool_input.get("repository") or tool_input.get("repo") or "").rstrip("/").split("/")[-1]
+    return Action("merges a pull request with an MCP tool", merge=True, pr=str(number) if number else UNKNOWN, repo=repo)
 
 
 def main() -> None:
