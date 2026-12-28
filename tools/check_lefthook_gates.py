@@ -116,6 +116,9 @@ fn after(orb: f64) { draw(Aspect { orb: 6.0 }); }
 """
 # The shape of armilla's crates/core/src/time.rs (#53).
 RS_LONG_ATTR = '#[allow(\n    clippy::unwrap_used,\n    reason = "tests may unwrap [see the standard]"\n)]'
+RS_WRAPPED = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        %s\n    }\n}\n"
+ONE_LINE = 'assert!((r.max_orb - 8.0).abs() < 1e-12, "the default conjunction orb");'
+WRAPPED = 'assert!(\n            (r.max_orb - 8.0).abs() < 1e-12,\n            "the default conjunction orb"\n        );'
 PY_BASE = "import pytest\n\n\ndef test_a():\n    assert f() == pytest.approx(1.0, abs=1e-9)\n"
 
 PYPROJECT = '[project]\nname = "x"\n\n[tool.ruff]\nline-length = 100\n\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
@@ -218,6 +221,28 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
     ("src/ test module: found in a renamed file", {"src/a.rs": RS_SRC}, {"src/a.rs": None, "src/b.rs": RS_SRC.replace("epsilon = 1e-9", "epsilon = 1e-1")}, "test: x", True),
     ("src/ test module under cfg(all(test, ...))", {"src/a.rs": RS_SRC.replace("cfg(test)", 'cfg(all(test, feature = "x"))')}, {"src/a.rs": RS_SRC.replace("cfg(test)", 'cfg(all(test, feature = "x"))').replace("epsilon = 1e-9", "epsilon = 1e-1")}, "test: x", True),
     ("src/ test module: tightening is fine", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("1e-9", "1e-12").replace("count() >= 100", "count() >= 200")}, "test: x", False),
+    # an assert that rustfmt wrapped (#73)
+    *[
+        (f"wrapped assert: {name}", {path: RS_WRAPPED % old}, {path: RS_WRAPPED % new}, "test: x", refused)
+        for path in ("src/a.rs", "tests/a.rs")
+        for name, old, new, refused in [
+            (f"bound raised in {path}", WRAPPED, WRAPPED.replace("1e-12", "5.0"), True),
+            (f"bound tightened in {path}", WRAPPED, WRAPPED.replace("1e-12", "1e-15"), False),
+            (f"floor lowered in {path}", WRAPPED.replace("< 1e-12", ">= 100"), WRAPPED.replace("< 1e-12", ">= 1"), True),
+            (f"second condition raised in {path}", WRAPPED.replace("1e-12,", "1e-12\n            && y.abs() < 1e-9,"), WRAPPED.replace("1e-12,", "1e-12\n            && y.abs() < 1e-1,"), True),
+            (f"wrapping one in {path}", ONE_LINE, WRAPPED, False),
+            (f"unwrapping one in {path}", WRAPPED, ONE_LINE, False),
+            (f"loosened while wrapping in {path}", ONE_LINE, WRAPPED.replace("1e-12", "5.0"), True),
+        ]
+    ],
+    ("a new snapshot with a very long string doesn't hang the hook", {"a.txt": "a\n"}, {"tests/snapshots/a.snap": 'x < "' + "<g/> " * 60_000 + '"\n' + '"' + "<g/> " * 60_000 + '"\n'}, "test: x", False),
+    ("wrapped assert: integer suffix dropped while tightening", {"tests/a.rs": "assert!(\n    n >= 100usize,\n);\n"}, {"tests/a.rs": "assert!(\n    n >= 200,\n);\n"}, "test: x", False),
+    ("wrapped assert: floor with an integer suffix lowered", {"tests/a.rs": "assert!(\n    n >= 100usize,\n);\n"}, {"tests/a.rs": "assert!(\n    n >= 1usize,\n);\n"}, "test: x", True),
+    ("bound raised below an assert added in the same hunk", {"tests/a.rs": "assert!(err < 1e-9);\n"}, {"tests/a.rs": "assert!(\n    n < 5,\n);\nassert!(err < 1e-1);\n"}, "test: x", True),
+    ("a tolerance in a command-line argument", {"tests/a.rs": 'run(&[\n    "--orb=1.0",\n]);\n'}, {"tests/a.rs": 'run(&[\n    "--orb=9.0",\n]);\n'}, "test: x", True),
+    ("a tolerance under a string key", {"tests/a.rs": 'let o = json!({\n    "orb": 1.0,\n});\n'}, {"tests/a.rs": 'let o = json!({\n    "orb": 9.0,\n});\n'}, "test: x", True),
+    ("a condition in a test isn't a wrapped assert", {"tests/a.rs": RS_WRAPPED % "if n < 5 {}\n        let ok = n < 5;"}, {"tests/a.rs": RS_WRAPPED % "if n < 9 {}\n        let ok = n < 9;"}, "test: x", False),
+    ("a wrapped comparison in domain code", {"src/a.rs": "fn f(x: f64) -> bool {\n    g(\n        x.abs() < 1e-9,\n    )\n}\n"}, {"src/a.rs": "fn f(x: f64) -> bool {\n    g(\n        x.abs() < 1e-3,\n    )\n}\n"}, "feat: x", False),
     ("orb above a src/ test module is domain data", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("orb: 8.0", "orb: 9.0")}, "feat: x", False),
     ("assert above a src/ test module is domain code", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("n >= 100", "n >= 10")}, "feat: x", False),
     ("orb below a src/ test module is domain data", {"src/a.rs": RS_SRC}, {"src/a.rs": RS_SRC.replace("orb: 6.0", "orb: 7.0")}, "feat: x", False),
