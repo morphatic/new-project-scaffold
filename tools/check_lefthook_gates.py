@@ -235,6 +235,11 @@ CASES: list[tuple[str, dict, dict, str, bool]] = [
             (f"loosened while wrapping in {path}", ONE_LINE, WRAPPED.replace("1e-12", "5.0"), True),
         ]
     ],
+    ("a new snapshot with a very long string doesn't hang the hook", {"a.txt": "a\n"}, {"tests/snapshots/a.snap": 'x < "' + "<g/> " * 60_000 + '"\n' + '"' + "<g/> " * 60_000 + '"\n'}, "test: x", False),
+    ("wrapped assert: integer suffix dropped while tightening", {"tests/a.rs": "assert!(\n    n >= 100usize,\n);\n"}, {"tests/a.rs": "assert!(\n    n >= 200,\n);\n"}, "test: x", False),
+    ("wrapped assert: floor with an integer suffix lowered", {"tests/a.rs": "assert!(\n    n >= 100usize,\n);\n"}, {"tests/a.rs": "assert!(\n    n >= 1usize,\n);\n"}, "test: x", True),
+    ("bound raised below an assert added in the same hunk", {"tests/a.rs": "assert!(err < 1e-9);\n"}, {"tests/a.rs": "assert!(\n    n < 5,\n);\nassert!(err < 1e-1);\n"}, "test: x", True),
+    ("a tolerance in a command-line argument", {"tests/a.rs": 'run(&[\n    "--orb=1.0",\n]);\n'}, {"tests/a.rs": 'run(&[\n    "--orb=9.0",\n]);\n'}, "test: x", True),
     ("a tolerance under a string key", {"tests/a.rs": 'let o = json!({\n    "orb": 1.0,\n});\n'}, {"tests/a.rs": 'let o = json!({\n    "orb": 9.0,\n});\n'}, "test: x", True),
     ("a condition in a test isn't a wrapped assert", {"tests/a.rs": RS_WRAPPED % "if n < 5 {}\n        let ok = n < 5;"}, {"tests/a.rs": RS_WRAPPED % "if n < 9 {}\n        let ok = n < 9;"}, "test: x", False),
     ("a wrapped comparison in domain code", {"src/a.rs": "fn f(x: f64) -> bool {\n    g(\n        x.abs() < 1e-9,\n    )\n}\n"}, {"src/a.rs": "fn f(x: f64) -> bool {\n    g(\n        x.abs() < 1e-3,\n    )\n}\n"}, "feat: x", False),

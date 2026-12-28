@@ -41,9 +41,10 @@ Rust unit tests inside src/ count as test code for 3 and 4: the lines of a
 rest of the file is domain code, where an `orb` or a band is data.
 
 Known limits, left to the reviewer (#73): a tolerance passed to a helper
-(`assert!(close(x, y, 1e-12))`) or held in its body; a number that sits alone on
-its own line of a wrapped call (toBeCloseTo's precision); all but one of the
-comparisons on a line that has several; and a narrowed cucumber `paths`.
+(`assert!(close(x, y, 1e-12))`); a number that sits alone on its own line of a
+wrapped call (toBeCloseTo's precision); a wrapped bound that was a name
+(`n >= FLOOR_X,`); all but one of the comparisons on a line that has several;
+and a narrowed cucumber `paths`.
 
 (The legacy inline marker `tdd-guard: allow-skip` on the added line also
 allows a skip.) Morgan still approves the PR; the trailer makes the change
@@ -213,9 +214,10 @@ JS_CMP = re.compile(r"\.(toBeGreaterThanOrEqual|toBeGreaterThan|toBeLessThanOrEq
 # rustfmt puts a long assert's comparison on a line of its own, without the word
 # `assert`: `(r.max_orb - 8.0).abs() < 1e-12,` (#73). The whole line must be an
 # expression that ends in a comparison with a number, so `if x < 5 {` and
-# `let ok = x < 5;` don't count.
+# `let ok = x < 5;` don't count. A wrapped condition (`&& tries < 10`) does: one
+# line can't tell it from an assert's.
 WRAPPED_BOUND = re.compile(
-    r"^\s*((?:[^=;{}]|[<>=!]=)*?)(?<![<>=-])(>=|<=|>|<)\s*(-?(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:e[-+]?\d+)?(?:_?[fiu](?:8|16|32|64|128|size))?)\s*,?\s*$"
+    r"((?:[^=;{}]|[<>=!]=)*?)(?<![<>=-])(>=|<=|>|<)\s*(-?(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:e[-+]?\d+)?(?:_?[fiu](?:8|16|32|64|128|size))?)\s*,?$"
 )
 ASSIGNED_NAME = re.compile(r"^\s*(?:(?:pub(?:\([^)]*\))?|const|let|static|var|mut|export|final|private|readonly)\s+)*([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^=]+?)?=(?!=)")
 
@@ -405,7 +407,7 @@ def guarded_kind(path: str, line: str, in_test_path: bool) -> str | None:
     stripped = line.lstrip()
     if stripped.startswith(COMMENT_PREFIXES):
         return None
-    if STRING.fullmatch(stripped.rstrip().removesuffix(",")):
+    if " " in stripped.rstrip() and STRING.fullmatch(stripped.rstrip().removesuffix(",")):
         return None  # a wrapped assert's message, whatever words it uses
     if COVERAGE_FLOOR_FILE.search(path) and NUMBER.search(line):
         return "floor"
@@ -469,7 +471,9 @@ def assertion_changes(path: str, hunks: list[tuple[list[str], list[str]]]) -> li
         if line.lstrip().startswith(COMMENT_PREFIXES):
             return None
         if not ASSERT_LINE.search(line):
-            m = WRAPPED_BOUND.match(code_part(line, path.endswith(".py")))
+            if "<" not in line and ">" not in line:
+                return None
+            m = WRAPPED_BOUND.match(code_part(line, path.endswith(".py")).strip())
             return (operand(m.group(1)), m.group(2)[0] + "=", m.group(3)) if m else None
         if m := JS_CMP.search(line):
             op = ">=" if "Greater" in m.group(1) else "<="
@@ -483,8 +487,12 @@ def assertion_changes(path: str, hunks: list[tuple[list[str], list[str]]]) -> li
     for removed, added in hunks:
         r_p = [(l, p) for l in removed if (p := parts(l))]
         a_p = [(l, p) for l in added if (p := parts(l))]
-        for (old, (lhs, op, rhs)), (new, (lhs2, op2, rhs2)) in zip(r_p, a_p):
-            if lhs != lhs2 or op != op2 or rhs == rhs2:
+        # Pair by what is compared, so a line added in between can't shift it.
+        pairs = []
+        for key in dict.fromkeys(p[:2] for _, p in r_p):
+            pairs += zip([x for x in r_p if x[1][:2] == key], [x for x in a_p if x[1][:2] == key])
+        for (old, (_, op, rhs)), (new, (_, _, rhs2)) in pairs:
+            if rhs == rhs2:
                 continue
             x, y = to_float(rhs), to_float(rhs2)
             if y is None:
@@ -513,8 +521,9 @@ BLOCK_COMMENT_EDGE = re.compile(r"/\*|\*/")
 BLOBS = re.compile(r"index ([0-9a-f]+)\.\.([0-9a-f]+)")
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)")
 
-TRAILING_COMMENT = re.compile(r"\s+(?://|#(?!\[)).*$")
-PY_COMMENT = re.compile(r"\s+#.*$")
+# The lookbehind keeps these linear: a blanked string can leave 100,000 spaces.
+TRAILING_COMMENT = re.compile(r"(?<!\s)\s+(?://|#(?!\[)).*$")
+PY_COMMENT = re.compile(r"(?<!\s)\s+#.*$")
 
 
 def blank_comments(source: str) -> str:
@@ -540,7 +549,7 @@ def blob(sha: str) -> str:
 
 def to_float(lit: str) -> float | None:
     try:
-        return float(re.sub(r"_?[fiu](32|64)$", "", lit, flags=re.I).replace("_", ""))
+        return float(re.sub(r"_?[fiu](8|16|32|64|128|size)$", "", lit, flags=re.I).replace("_", ""))
     except ValueError:
         return None
 
