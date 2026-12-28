@@ -40,6 +40,11 @@ Rust unit tests inside src/ count as test code for 3 and 4: the lines of a
 `#[cfg(test)] mod ... { }` get the same checks as a file under tests/. The
 rest of the file is domain code, where an `orb` or a band is data.
 
+Known limits, left to the reviewer (#73): a tolerance passed to a helper
+(`assert!(close(x, y, 1e-12))`) or held in its body; a number that sits alone on
+its own line of a wrapped call (toBeCloseTo's precision); all but one of the
+comparisons on a line that has several; and a narrowed cucumber `paths`.
+
 (The legacy inline marker `tdd-guard: allow-skip` on the added line also
 allows a skip.) Morgan still approves the PR; the trailer makes the change
 visible rather than silent.
@@ -205,6 +210,13 @@ ASSERT_LINE = re.compile(r"\bassert|\bexpect\s*\(|\bdebug_assert")
 _OPERAND = r"(-?(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:e[-+]?\d+)?(?:_?[fiu](?:32|64))?(?![\w.])|[A-Za-z_][\w.]*)"
 CMP = re.compile(r"([\w.()\[\]]+)\s*(>=|<=|>|<)\s*" + _OPERAND)
 JS_CMP = re.compile(r"\.(toBeGreaterThanOrEqual|toBeGreaterThan|toBeLessThanOrEqual|toBeLessThan)\s*\(\s*" + _OPERAND + r"\s*\)")
+# rustfmt puts a long assert's comparison on a line of its own, without the word
+# `assert`: `(r.max_orb - 8.0).abs() < 1e-12,` (#73). The whole line must be an
+# expression that ends in a comparison with a number, so `if x < 5 {` and
+# `let ok = x < 5;` don't count.
+WRAPPED_BOUND = re.compile(
+    r"^\s*((?:[^=;{}]|[<>=!]=)*?)(?<![<>=-])(>=|<=|>|<)\s*(-?(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:e[-+]?\d+)?(?:_?[fiu](?:8|16|32|64|128|size))?)\s*,?\s*$"
+)
 ASSIGNED_NAME = re.compile(r"^\s*(?:(?:pub(?:\([^)]*\))?|const|let|static|var|mut|export|final|private|readonly)\s+)*([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^=]+?)?=(?!=)")
 
 
@@ -393,6 +405,8 @@ def guarded_kind(path: str, line: str, in_test_path: bool) -> str | None:
     stripped = line.lstrip()
     if stripped.startswith(COMMENT_PREFIXES):
         return None
+    if STRING.fullmatch(stripped.rstrip().removesuffix(",")):
+        return None  # a wrapped assert's message, whatever words it uses
     if COVERAGE_FLOOR_FILE.search(path) and NUMBER.search(line):
         return "floor"
     if COVERAGE_FLOOR.search(line):
@@ -446,16 +460,24 @@ def assertion_changes(path: str, hunks: list[tuple[list[str], list[str]]]) -> li
     `>= 100` -> `>= 10`, `< 1e-9` -> `< 1e-3`, toBeGreaterThan(5) -> (1)."""
     out = []
 
+    def operand(text: str) -> str:
+        # The same for `assert!(x.abs()` and a wrapped `x.abs()`.
+        m = re.search(r"[\w.()\[\]]*$", text.rstrip())
+        return m.group().lstrip("(") if m else ""
+
     def parts(line: str) -> tuple[str, str, str] | None:
-        if line.lstrip().startswith(COMMENT_PREFIXES) or not ASSERT_LINE.search(line):
+        if line.lstrip().startswith(COMMENT_PREFIXES):
             return None
+        if not ASSERT_LINE.search(line):
+            m = WRAPPED_BOUND.match(code_part(line, path.endswith(".py")))
+            return (operand(m.group(1)), m.group(2)[0] + "=", m.group(3)) if m else None
         if m := JS_CMP.search(line):
             op = ">=" if "Greater" in m.group(1) else "<="
             return (line[: m.start()].strip(), op, m.group(2))
         if m := CMP.search(line):
             if m.group(2) in ("<", ">") and "<" in line and ">" in line:
                 return None  # generics, not a comparison
-            return (m.group(1), ">=" if ">" in m.group(2) else "<=", m.group(3))
+            return (operand(m.group(1)), ">=" if ">" in m.group(2) else "<=", m.group(3))
         return None
 
     for removed, added in hunks:
