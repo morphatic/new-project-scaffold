@@ -1,6 +1,6 @@
 # AGENTS.md — Morgan's ecosystem working contract
 
-<!-- standards: v3.0.3 — synced from morphatic/new-project-scaffold templates/AGENTS.md. Everything above the project-section marker at the end is shared: don't edit it here; change the template and sync, or record a project-specific exception in plinth/deviations.md. Below the marker is this project's own. -->
+<!-- standards: v3.1.0 — synced from morphatic/new-project-scaffold templates/AGENTS.md. Everything above the project-section marker at the end is shared: don't edit it here; change the template and sync, or record a project-specific exception in plinth/deviations.md. Below the marker is this project's own. -->
 
 This file is what every agent (Claude Code, Codex, any other) loads in every session in Morgan's repos. It has two parts. The shared contract, everything above the project-section marker at the end, is identical in every repo. Below the marker, **This project** holds what is specific to this repo: what it is, its branching model, its test command and coverage floor, decisions already made. `CLAUDE.md` contains only `@AGENTS.md`, so Claude Code and every other agent see the same facts. Any deliberate exception to the shared contract lives in `plinth/deviations.md`; where it and this file disagree, the deviation wins for this repo.
 
@@ -12,6 +12,7 @@ Source of truth: [morphatic/new-project-scaffold#9](https://github.com/morphatic
 
 - **Morgan's attention is the bottleneck.** Uniform rules across repos mean nothing per-project to remember. Don't invent per-repo conventions; propose a deviation instead.
 - **Settled rules stay settled.** Before proposing to change a shared rule, search [new-project-scaffold's issues](https://github.com/morphatic/new-project-scaffold/issues?q=is%3Aissue), closed ones included. If it was already decided, follow the decision. Raise it again only with new evidence, meaning something that went wrong and that the decision didn't consider: link the old decision and say what is new.
+- **The standards are frozen between quarterly reviews** (next: 2027-03). File a gap you find in the shared files as an issue in new-project-scaffold, labelled `quarterly-review`, and carry on; don't fix it there or in the synced copy. Only a security problem, blocked work or wasted money is fixed and synced sooner.
 - **Pragmatism and efficiency.** CI minutes and waiting cost money. Tools are kept only while they are the most efficient option.
 - **Tests are the specification.** Strict TDD/BDD, with meaningful tests (see Testing).
 - **A green signal is not evidence the thing happened.** After a merge, release or publish, check that the tag, the package version and the closed issues actually exist.
