@@ -228,17 +228,14 @@ Versioned sources live in `user/commands/`; installed at user level (`~/.claude/
 
 - **`/handoff`** — the task-boundary ritual. It routes what's lasting (open questions to GitHub issues, facts and decisions to the `AGENTS.md` project section) and writes no session state into the repo. Then it sweeps Open Brain and hands over: in T3 Code it launches the next thread itself, with the session state in its opening prompt, and settles this one; elsewhere it prints the prompt to paste. Replaces "compact at 50–70%".
 
+- **`/spec-quick`** — freeform description → draft NLSpec.
 - **`/spec-interview`** — structured NLSpec interview. Requires prodkit at `~/dev/prodkit/`. Three depth tiers (Quick / Standard / Deep). Produces `<name>.nlspec.{md,rationale.md,index.md,audit.md}`.
 - **`/spec-audit`** — standalone completeness audit against any existing NLSpec. Writes `<name>.nlspec.audit.md`. Read-only; doesn't modify the spec.
 - **`/bootstrap-rust`** / **`/bootstrap-python`** / **`/bootstrap-typescript`** / **`/bootstrap-nextjs`** / **`/bootstrap-tauri`** — language/framework bootstraps. Run after the NLSpec has picked a stack. Framework commands automatically run their language prereqs (e.g. `/bootstrap-nextjs` runs the TypeScript setup first; `/bootstrap-tauri` runs both Rust and TypeScript first). Each command copies the matching `coding-standards-<lang>.md` into `plinth/`, checks current stable versions at runtime, writes config files, uncomments the right CI block, installs blessed tooling, scaffolds a minimal failing test, and wires up the matching BDD runner: `cucumber-rs` (Rust), `pytest-bdd` (Python), `@cucumber/cucumber` (plain TS CLI/library), `playwright-bdd` (Next.js, Tauri — browser-level BDD with Tauri IPC mocked). Sources: Microsoft Pragmatic Rust Guidelines + Rust API Guidelines; Google Python Style Guide + PEP 8 + the typing spec + Polars/pandera docs; Google TypeScript Style Guide + `@tsconfig/strictest`; Next.js official docs + Vercel security blog; Tauri v2 docs.
 
   `/bootstrap-python` additionally detects a **data profile** — if the NLSpec mentions dataframes, pipelines, analytics, data quality, or ML, it also copies `coding-standards-python-data.md` into `plinth/`, creates the `ingest / contracts / transform / serve` layout, installs the Polars + pandera stack, and wires `nbstripout` into the pre-commit hook. Non-data Python projects skip all of that and stay lean.
 
-And project-level (only in scaffolded projects, via `.claude/commands/`):
-
-- **`/spec-quick`** — freeform description → draft NLSpec.
-
-To use `/spec-quick` in a non-scaffolded project, copy it from `templates/claude/commands/spec-quick.md` into `.claude/commands/` there, or promote it to user-level by copying to `~/.claude/commands/`.
+Scaffolded projects also get the three `/spec-*` commands in `.claude/commands/`, from `templates/claude/commands/`. Edit both copies together; `tools/check_standards_sync.sh` fails if they differ.
 
 ---
 
@@ -358,6 +355,7 @@ The tdd-guard hook needs no per-project setup — it fires on any git repo.
         no-push-to-protected.sh
   user/                        # versioned sources for ~/.claude/ (sync via install.sh)
     commands/
+      spec-quick.md
       spec-interview.md
       spec-audit.md
       bootstrap-monorepo.md

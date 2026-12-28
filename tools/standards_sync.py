@@ -355,7 +355,9 @@ def cmd_apply(project: Path) -> int:
             print(f"  updated  {r['path']} (shared part; project section kept)")
         elif r["state"] == "behind" and r["mode"] == "merge-words":
             data = json.loads(read(dest) or "{}")
-            data["words"] = sorted(set(data.get("words", [])) | set(r["missing_words"]), key=str.lower)
+            # A list, not a set: words that differ only in case tie, and a set
+            # would put them in a different order on every run (#72).
+            data["words"] = sorted([*data.get("words", []), *r["missing_words"]], key=str.lower)
             write(dest, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
             print(f"  merged   {r['path']}: +{len(r['missing_words'])} words")
         else:
